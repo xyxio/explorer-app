@@ -802,10 +802,13 @@ const revealPath = async path => {
         </div>
 
         <p v-if="!isLoading && displayItems.length === 0">当前文件夹是空的</p>
-        <!-- 空白处右键 => 针对当前目录的操作;点空白 => 清空选中 -->
+        <!-- 空白处右键 => 针对当前目录的操作;点空白 => 清空选中。
+             列头那一行也能右键 —— 列表填满时下面没有空白可点,
+             列头是永远存在、位置固定的空白区,挂上右键才不至于"想调排序却没地方点" -->
         <ul class="file-list" @click.self="selectedPath = ''" @contextmenu.self="onBlankContextMenu">
-          <!-- 列头:名称 / 大小 / 修改时间 -->
-          <li v-if="displayItems.length" class="col-head">
+          <!-- 列头:名称 / 大小 / 修改时间。
+               列头整行都是"空白",右键它等同于右键列表空白处 -->
+          <li v-if="displayItems.length" class="col-head" @contextmenu.prevent="onBlankContextMenu">
             <span class="col-name">名称</span>
             <span class="col-size">大小</span>
             <span class="col-time">修改时间</span>
@@ -1018,9 +1021,12 @@ button:disabled {
   color: var(--text-dim);
   font-size: 12px;
 }
-/* 列表下方的空白填充区,让整个列表区域都能右键 */
+/* 列表下方的空白填充区,让整个列表区域都能右键。
+   flex-shrink: 0 很关键:列表很长时 flex 容器会优先压缩这块空白,
+   压到 0 高度后就完全点不到了 —— 而"右键空白处调排序"正是靠它。
+   宁可让整个区域滚动,也不能让这块空白消失。 */
 .blank-filler {
-  flex: 1;
+  flex: 1 0 auto;
   width: 100%;
   min-height: 80px;
 }
