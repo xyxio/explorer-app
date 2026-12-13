@@ -1,7 +1,8 @@
 // app 管理生命周期 => app.whenReady
 // BrowserWindow 窗口 => const win = new BrowserWindow 
 // ipcMain 主进程接收信息 => ipcMain.handle()
-import {app,BrowserWindow,ipcMain} from 'electron'
+// shell 操作系统的命令行外壳
+import {app,BrowserWindow,ipcMain,shell} from 'electron'
 // node: 前缀表示这是node内置模块,不用去node_modules里找
 import {join, dirname} from 'node:path' // join用于路径拼接,dirname具体到路径而不是文件名(即取上一级)
 import { readdir } from 'node:fs/promises' // 异步读目录,调用后返回的是promise,能被await
@@ -43,6 +44,11 @@ const createWindow = () => {
         win.loadFile(join(__dirname,'../renderer/index.html')) // 生产
     }
 }
+
+// 注册'打开文件'服务 => 交给系统默认程序
+ipcMain.handle('open-file',async (e,filePath) => {
+    return await shell.openPath(filePath)
+})
 
 // app.whenReady => 返回Promise.resolve() => resolve函数将Promise状态从pending=>fulfilled => .then被执行 => .then内的createWindow函数被执行
 app.whenReady().then(createWindow)

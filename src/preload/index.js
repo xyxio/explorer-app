@@ -9,7 +9,8 @@ contextBridge.exposeInMainWorld('api',{
     // 用法详解: window.api.readDir => 接收路径,用ipcRenderer.invoke转发给主进程,请求主进程注册的'read-dir服务' => 最终异步返回invoke的结果即Promise
     // 渲染进程调用暴露名时传 dirPath,preload转发给主进程的对应服务,第二个参数是传参
     readDir: (dirPath) => ipcRenderer.invoke('read-dir',dirPath),
-    getParentPath: (dirPath) =>ipcRenderer.invoke('parent-path',dirPath) 
+    getParentPath: (dirPath) => ipcRenderer.invoke('parent-path',dirPath), 
+    openFile: (filePath) => ipcRenderer.invoke('open-file',filePath) 
 })
 
 
