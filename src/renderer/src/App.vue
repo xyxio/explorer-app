@@ -643,7 +643,6 @@ const revealPath = async path => {
       <div class="list">
         <!-- 路径栏:面包屑显示,每一段可点跳转;点右侧空白处变输入框 -->
         <div class="path-bar">
-          <span class="path-label">路径</span>
           <input
             v-if="pathEditing"
             v-model="pathInput"
@@ -1012,11 +1011,6 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 3px;
   background: var(--bg);
-}
-.path-label {
-  color: var(--text-dim);
-  font-size: 12px;
-  flex-shrink: 0;
 }
 /* 面包屑容器。
    overflow: hidden 让路径太长时右边被裁掉而不是撑破布局 ——
