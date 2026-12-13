@@ -795,6 +795,30 @@ const revealPath = async path => {
 
         <div class="toolbar">
           <span v-if="isLoading" class="loading">读取中…</span>
+          <!-- 排序方式切换。放在工具栏上常驻显示,不依赖右键菜单 ——
+               右键空白处这条路对用户来说不够显眼,也容易被布局问题挡住。 -->
+          <div class="sort-switch" v-if="displayItems.length">
+            <button
+              type="button"
+              class="sort-btn"
+              :class="{ active: sortMode === 'name' }"
+              @click="setSortMode('name')"
+            >
+              名称排序
+            </button>
+            <button
+              type="button"
+              class="sort-btn"
+              :class="{ active: sortMode === 'custom' }"
+              @click="setSortMode('custom')"
+            >
+              自定义排序
+            </button>
+          </div>
+          <!-- 自定义排序下,提示一下怎么调顺序 -->
+          <span v-if="sortMode === 'custom'" class="sort-tip">
+            右键某项可上移/下移
+          </span>
           <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
           <span v-if="clipboard.paths.length" class="clip-hint">
             已{{ clipboard.mode === 'move' ? '剪切' : '复制' }} {{ clipboard.paths.length }} 项,可右键粘贴
@@ -1017,6 +1041,46 @@ button:disabled {
 }
 /* 剪贴板提示 */
 .clip-hint {
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+/* ===== 工具栏上的排序切换 ===== */
+/* 两个按钮紧贴成一个分段控件,选中的那个用强调色实心。
+   放在工具栏常驻显示,比藏在右键菜单里好找得多。 */
+.sort-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+.sort-btn {
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  border-color: var(--border);
+}
+.sort-btn:hover:not(.active) {
+  background: var(--bg);
+  border-color: var(--text-dim);
+}
+.sort-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+  cursor: default;
+}
+/* 自定义排序下的操作提示 */
+.sort-tip {
   margin-left: 8px;
   color: var(--text-dim);
   font-size: 12px;
