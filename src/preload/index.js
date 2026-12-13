@@ -10,7 +10,9 @@ contextBridge.exposeInMainWorld('api',{
     // 渲染进程调用暴露名时传 dirPath,preload转发给主进程的对应服务,第二个参数是传参
     readDir: (dirPath) => ipcRenderer.invoke('read-dir',dirPath),
     getParentPath: (dirPath) => ipcRenderer.invoke('parent-path',dirPath), 
-    openFile: (filePath) => ipcRenderer.invoke('open-file',filePath) 
+    openFile: (filePath) => ipcRenderer.invoke('open-file',filePath),
+    // 枚举本机所有可用盘符,无参数
+    listDrives: () => ipcRenderer.invoke('list-drives')
 })
 
 

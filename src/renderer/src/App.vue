@@ -1,21 +1,28 @@
 <script setup>
 import { ref, onMounted } from 'vue' // ref盒子使Vue可以自动追踪变化
+import TreeNode from './TreeNode.vue' // 目录树节点组件
 
 const items = ref([]) // 文件列表数组(readDir会读取文件夹下所有文件,用.name得到名字后V-for构造列表)
 const currentPath = ref('D:\\DSH') // 当前路径
 const selectedPath = ref('') // 用于表示选中态
 const isRoot = () => currentPath.value.endsWith(':\\')
 
+// ===== 目录树相关状态 =====
+const drives = ref([]) // 本机所有盘符(树的最顶层),来自主进程 list-drives
+const treeOf = ref({}) // 已展开节点的子项,键是目录完整路径。没展开的路径这里就没有记录
+const expandedSet = ref(new Set()) // 记录哪些节点是展开的,用 Set 判断"在不在"比数组快
+
 // 加载目录(target指的是完整路径)
 const loadDir = async target => {
   if (target) currentPath.value = target // 如果用户点击了新路径(target),将'当前路径'的值更新为新路径(target)
   items.value = await window.api.readDir(currentPath.value) //用当前路径下所有文件来刷新文件列表
+  await revealPath(currentPath.value) // 让左边的树跟着展开到当前路径,两边始终对齐
 }
 
 // 返回上一级
 const goUp = async () => {
   currentPath.value = await window.api.getParentPath(currentPath.value) // 将'当前路径'的值更新为返回上一级后的路径
-  items.value = await window.api.readDir(currentPath.value)
+  await loadDir() // 重新读列表 + 同步树
 }
 
 // 打开文件夹
@@ -33,34 +40,163 @@ const selectItem = item => {
   selectedPath.value = item.fullPath
 }
 
-// 初始化读取(没传路径时不更新当前路径,使用默认当前路径)
-onMounted(() => loadDir())
+// ===== 目录树逻辑 =====
+
+// 一个路径是不是已经展开
+const isExpanded = path => expandedSet.value.has(path)
+
+// 一个路径的子项列表(取不到的说明还没加载过,返回空数组让界面显示成"无子项")
+const childrenOf = path => treeOf.value[path] || []
+
+// 读某个目录的子项,只保留文件夹(文件不出现在树里),并缓存起来
+// 注意:readDir 返回的字段叫 fullPath,而树节点统一用 path(盘符也是 path),
+// 所以在这里做一次归一化,后面的树代码只认 path
+const loadChildren = async path => {
+  const list = await window.api.readDir(path)
+  treeOf.value[path] = list
+    .filter(item => item.isDirectory)
+    .map(item => ({ name: item.name, path: item.fullPath }))
+}
+
+// 点展开/折叠箭头
+const toggleNode = async path => {
+  // Set 不是响应式的"增删即触发更新"类型,所以每次都要整份换新,否则界面不会刷新
+  const next = new Set(expandedSet.value)
+  if (next.has(path)) {
+    next.delete(path) // 已展开 => 折叠
+    expandedSet.value = next
+    return
+  }
+  next.add(path) // 未展开 => 展开
+  expandedSet.value = next
+  // 懒加载:只有第一次展开才真的去读磁盘
+  if (!treeOf.value[path]) await loadChildren(path)
+}
+
+// 点节点名字本身:进入这个目录(loadDir 会自动把树展开到它)
+const openNode = node => {
+  loadDir(node.path)
+}
+
+// 初始化:先拿盘符,再加载默认路径(loadDir 内部会顺带把树展开到该路径)
+onMounted(async () => {
+  drives.value = await window.api.listDrives()
+  loadDir()
+})
+
+// 让树自动展开到指定路径(当前路径在树里要能看到),逐级往下补子项
+const revealPath = async path => {
+  // 从盘符根往下拆:'D:\\DSH\\a' => 依次展开 'D:\\'、'D:\\DSH'
+  let cursor = path
+  const chain = []
+  while (true) {
+    chain.unshift(cursor) // 插到队首,最后得到从根到目标的顺序
+    const parent = await window.api.getParentPath(cursor)
+    if (parent === cursor) break // 已经是盘符根,dirname 不再变化
+    cursor = parent
+  }
+  const nextSet = new Set(expandedSet.value)
+  for (const p of chain) {
+    nextSet.add(p)
+    if (!treeOf.value[p]) await loadChildren(p)
+  }
+  expandedSet.value = nextSet
+}
 </script>
 
 <template>
-  <div>
-    <p>当前路径:{{ currentPath }}</p>
-    <button @click="goUp()" :disabled="isRoot()">上一级</button>
-    <button @click="loadDir()">刷新</button>
-    <p v-if="items.length === 0">当前文件夹是空的</p>
-    <!-- @click.self点击自己身上的非冒泡触发 =>就是点空白后改变已选择路径为空进行清空  -->
-    <ul @click.self="selectedPath = ''">
-      <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
-      <li
-        v-for="item in items"
-        :key="item.fullPath"
-        :class="{ selected: selectedPath === item.fullPath }"
-        @click="selectItem(item)"
-        @dblclick="openItem(item)"
+  <div class="app">
+    <!-- 第一层:盘符按钮条 -->
+    <div class="drives">
+      <button
+        v-for="drive in drives"
+        :key="drive.path"
+        :class="{ active: currentPath === drive.path }"
+        @click="loadDir(drive.path)"
       >
-        <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
-        <span v-else>{{ item.isDirectory ? '📁' : '📄' }}</span> {{ item.name }}
-      </li>
-    </ul>
+        {{ drive.name }}
+      </button>
+    </div>
+
+    <!-- 下面是左右两栏:左边目录树,右边文件列表 -->
+    <div class="body">
+      <!-- 第二层:目录树。作用是递归,节点自己渲染自己 -->
+      <div class="tree">
+        <ul>
+          <li v-for="drive in drives" :key="drive.path">
+            <TreeNode
+              :node="drive"
+              :depth="0"
+              :current-path="currentPath"
+              :is-expanded="isExpanded"
+              :children-of="childrenOf"
+              @toggle="toggleNode"
+              @open="openNode"
+            />
+          </li>
+        </ul>
+      </div>
+
+      <!-- 第三层:文件列表 -->
+      <div class="list">
+        <p>当前路径:{{ currentPath }}</p>
+        <button @click="goUp()" :disabled="isRoot()">上一级</button>
+        <button @click="loadDir()">刷新</button>
+        <p v-if="items.length === 0">当前文件夹是空的</p>
+        <!-- @click.self点击自己身上的非冒泡触发 =>就是点空白后改变已选择路径为空进行清空  -->
+        <ul @click.self="selectedPath = ''">
+          <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
+          <li
+            v-for="item in items"
+            :key="item.fullPath"
+            :class="{ selected: selectedPath === item.fullPath }"
+            @click="selectItem(item)"
+            @dblclick="openItem(item)"
+          >
+            <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
+            <span v-else>{{ item.isDirectory ? '📁' : '📄' }}</span> {{ item.name }}
+          </li>
+        </ul>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+/* 布局:盘符条在最上面,下面是左右两栏 */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+.drives {
+  padding: 4px;
+  border-bottom: 1px solid #ddd;
+}
+.drives button {
+  margin-right: 4px;
+}
+.drives button.active {
+  background: #cfe3ff;
+}
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+/* 目录树固定宽度,超出滚动 */
+.tree {
+  width: 260px;
+  overflow: auto;
+  border-right: 1px solid #ddd;
+  flex-shrink: 0;
+}
+/* 文件列表占满剩余空间,超出滚动 */
+.list {
+  flex: 1;
+  overflow: auto;
+  padding: 0 8px;
+}
 ul {
   margin: 0;
   padding: 0;
@@ -82,6 +218,21 @@ li.selected {
   background: #cfe3ff;
 }
 li.selected:hover {
+  background: #cfe3ff;
+}
+/* 树的节点行:箭头和名字平分点击区域,互不干扰 */
+.node {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.node .arrow {
+  width: 12px;
+  display: inline-block;
+  color: #888;
+}
+.node span.active {
   background: #cfe3ff;
 }
 </style>

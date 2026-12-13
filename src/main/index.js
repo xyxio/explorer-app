@@ -9,6 +9,7 @@ import {app,BrowserWindow,ipcMain,shell} from 'electron'
 // extname 全称extraname,输个名字即可截取拓展名
 import {join, dirname,extname} from 'node:path' 
 import { readdir } from 'node:fs/promises' // 异步读目录,调用后返回的是promise,能被await
+import { accessSync, constants } from 'node:fs' // 同步版本,用于盘符检查(一次判断是否存在,不需要异步)
 
 const iconCache = new Map()
 
@@ -52,6 +53,23 @@ ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动�
 // 注册'上一级 '服务
 ipcMain.handle('parent-path',(e,dirPath) => {
     return dirname(dirPath)
+})
+
+// 注册'枚举盘符'服务 => A-Z 26个字母逐个试,能访问到就算有这块盘
+// 用同步的 accessSync 是因为这只是一次"存在与否"的判断,没有内容要读,同步最快最直接
+ipcMain.handle('list-drives',() => {
+    const drives = []
+    for (let i = 65; i <= 90; i++) { // 65是'A',90是'Z'
+        const letter = String.fromCharCode(i)
+        const root = letter + ':\\' // 盘符根路径必须带反斜杠
+        try {
+            accessSync(root, constants.F_OK) // F_OK只判断"能不能访问到",不读内容
+            drives.push({ name: letter + ':', path: root })
+        } catch {
+            // 访问不到就是没有这块盘(光驱空、U盘没插、网络盘断线),直接跳过
+        }
+    }
+    return drives
 })
 
 // 创建窗口 => 被app.whenReady调用 => 调用后先new Browswer后根据环境决定是调用Broser的loadURL方法还是loadFile方法 
