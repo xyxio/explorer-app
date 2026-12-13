@@ -49,6 +49,11 @@ const emit = defineEmits(['toggle', 'open'])
   align-items: center;
   gap: 2px;
   white-space: nowrap;
+  /* 点击/双击节点时不要选中文字。
+     全局的 li 上有 user-select: none,但节点名字是 span 不是 li,
+     而且双击进入目录时会触发浏览器的选词,所以这里必须单独关掉 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 /* 三角形箭头:用 border 画出来的实心三角,指向右(折叠态)
    原理:元素宽高为 0,靠三条边框拼出三角。
@@ -77,6 +82,12 @@ const emit = defineEmits(['toggle', 'open'])
 }
 .node span.active {
   background: var(--bg-selected);
+}
+/* 名字和箭头也不许选,防止某些浏览器上父级 user-select 被覆盖 */
+.node .arrow,
+.node > span {
+  user-select: none;
+  -webkit-user-select: none;
 }
 /* 去掉浏览器给 ul/li 的默认圆点。树是自定义结构,不需要列表符号 */
 .children {
