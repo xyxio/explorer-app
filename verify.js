@@ -353,6 +353,17 @@ const findFreeName = async (dir, name, existing) => {
     check('从 electron 导入了 Menu', /import\s*\{[^}]*\bMenu\b[^}]*\}\s*from\s*'electron'/.test(mainSrc))
     check('设置了 autoHideMenuBar', mainSrc.includes('autoHideMenuBar: true'))
 
+    // ===== ⑯ 布局精简（盘符条已去掉） =====
+    console.log('⑯ 布局精简')
+    // 盘符按钮条和树的最顶层重复，已去掉。
+    // 这条检查防止以后又加回来占高度。
+    check('模板里没有盘符按钮条', !/class="drives"/.test(appSrc))
+    check('样式里没有 .drives', !/\.drives[\s,{]/.test(appSrc))
+    // 但 drives 数据本身必须还在：树的最顶层和"全展开只展开当前盘"都要用
+    check('drives 数据仍在（树要用）', appSrc.includes('drives.value = await window.api.listDrives()'))
+    check('树仍渲染盘符', /v-for="drive in drives"[\s\S]{0,200}<TreeNode/.test(appSrc))
+    check('全展开仍用 drives 判断当前盘', appSrc.includes('drives.value.find'))
+
     // ===== 汇总 =====
     console.log('')
     if (failed === 0) {

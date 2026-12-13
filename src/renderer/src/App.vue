@@ -537,19 +537,9 @@ const revealPath = async path => {
       <button class="close" @click="errorMsg = ''">×</button>
     </div>
 
-    <!-- 第一层:盘符按钮条 -->
-    <div class="drives">
-      <button
-        v-for="drive in drives"
-        :key="drive.path"
-        :class="{ active: currentPath === drive.path }"
-        @click="loadDir(drive.path)"
-      >
-        {{ drive.name }}
-      </button>
-    </div>
-
     <!-- 下面是左右两栏:左边目录树,右边文件列表 -->
+    <!-- 注:原来的盘符按钮条已去掉。树的最顶层就是盘符,功能完全重合,
+         留着只是占一行高度 -->
     <div class="body">
       <!-- 第二层:目录树。作用是递归,节点自己渲染自己 -->
       <div class="tree">
@@ -812,22 +802,13 @@ button:disabled {
   border-color: #c42b1c;
   color: var(--danger-text);
 }
-/* 布局:盘符条在最上面,下面是左右两栏 */
+/* 布局:错误条(可选)在最上面,下面是左右两栏 */
 .app {
   display: flex;
   flex-direction: column;
   height: 100vh;
 }
-.drives {
-  padding: 4px;
-  border-bottom: 1px solid var(--border);
-}
-.drives button {
-  margin-right: 4px;
-}
-.drives button.active {
-  background: var(--bg-selected);
-}
+/* 盘符按钮条已去掉:树的最顶层就是盘符,功能完全重合 */
 .body {
   display: flex;
   flex: 1;
