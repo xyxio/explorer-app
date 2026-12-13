@@ -25,10 +25,20 @@ const pos = ref({ x: 0, y: 0 })
 
 const visibleItems = computed(() => props.items)
 
+// 菜单刚打开的时间戳。
+// 真实右键的事件顺序是 mousedown → contextmenu → (mouseup 之后还可能再来一次 mousedown)。
+// 菜单是被 contextmenu 打开的,紧随其后的那次 mousedown 会把"刚打开的菜单"
+// 当成"点了外面"立刻关掉 —— 表现为右键一闪就消失,看起来像没反应。
+// 所以打开后的极短时间内忽略 mousedown。用时间窗而不是标志位:
+// 标志位要靠定时器复位,容易在连续操作时错乱。
+const openedAt = ref(0)
+const IGNORE_MS = 250
+
 watch(
   () => props.show,
   async (v) => {
     if (!v) return
+    openedAt.value = Date.now()
     // 先按原始坐标放,保证菜单至少出现在点击位置附近
     pos.value = { x: props.x, y: props.y }
     // 等两帧:第一帧把菜单插进 DOM,第二帧才有真实尺寸可量
@@ -58,11 +68,18 @@ const onSelect = (item) => {
 // 这样点下去的瞬间就消失,不会误触到下面的元素
 const onDocMouseDown = (e) => {
   if (!props.show) return
+  // 刚打开的这一小会儿不响应:这次 mousedown 属于"打开菜单的那次右键"
+  if (Date.now() - openedAt.value < IGNORE_MS) return
   if (menuEl.value && !menuEl.value.contains(e.target)) emit('close')
 }
-// 右键再点一次也关闭(浏览器会先触发 contextmenu)
+// 右键再点一次也关闭(浏览器会先触发 contextmenu)。
+// 关键:打开菜单的那次 contextmenu 事件会继续冒泡到 document,
+// 如果这里不区分,它会把刚刚打开的菜单立刻关掉 ——
+// 表现就是右键一闪而过、看着像没反应。实际踩过这个坑。
+// 用时间窗过滤掉"打开菜单的那一次":打开后极短时间内的 contextmenu 一律忽略。
 const onDocContextMenu = (e) => {
   if (!props.show) return
+  if (Date.now() - openedAt.value < IGNORE_MS) return
   if (menuEl.value && !menuEl.value.contains(e.target)) emit('close')
 }
 // 窗口尺寸变化时关闭,避免菜单停在错位的地方
