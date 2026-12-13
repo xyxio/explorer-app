@@ -16,6 +16,11 @@ import { accessSync, constants } from 'node:fs' // 同步版本,用于盘符检�
 // stat 查文件信息(判断存在、大小、类型)
 import { mkdir, writeFile, rename, cp, rm, stat } from 'node:fs/promises'
 
+// 调 PowerShell 批量读 Windows 文件属性(隐藏/系统属性 Node 自己拿不到)
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+const execFileAsync = promisify(execFile)
+
 const iconCache = new Map()
 
 // 获取图标,优先读缓存
@@ -37,23 +42,32 @@ const getIcon = (filePath, isDirectory) => {
 // 读取文件夹(包含图标的获取)
 // 出错时不吞错:让 rejected Promise 原样传到渲染进程,由界面决定怎么显示。
 // 界面需要的是"读失败了"和"为什么",主进程不替它做决定。
+// 注:getMeta / getHiddenNames 定义在下面,这里是运行时才调用的,不影响
 ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动给的事件对象参数,dirPath在调用时自己传入
     const entries = await readdir(dirPath,{withFileTypes:true}) // with带上,FileTypes表示文件类型
-    const items = await Promise.all(entries.map(async (entry) => {
-        // Promise.all让每一个icon请求同时发出并等待最慢的icon请求完成,最终的Promise<map数组又被外层await解开>
-        const isDirectory = entry.isDirectory()
-        const fullPath = join(dirPath,entry.name)
-        // 大小/时间/子项数:任何一个读不到都不影响列表显示,所以全部兜底成 null
-        const meta = await getMeta(fullPath, isDirectory)
-        return {
-            name: entry.name,
-            isDirectory,
-            fullPath,
-            icon: await getIcon(fullPath,isDirectory),
-            ...meta
-        }
-    }))
-    return items.sort((a,b) => {
+    // 隐藏项的名字先批量查出来(一次 PowerShell 调用),再和条目一起处理
+    const [hiddenNames, items] = await Promise.all([
+        getHiddenNames(dirPath),
+        Promise.all(entries.map(async (entry) => {
+            // Promise.all让每一个icon请求同时发出并等待最慢的icon请求完成,最终的Promise<map数组又被外层await解开>
+            const isDirectory = entry.isDirectory()
+            const fullPath = join(dirPath,entry.name)
+            // 大小/时间/子项数:任何一个读不到都不影响列表显示,所以全部兜底成 null
+            const meta = await getMeta(fullPath, isDirectory)
+            return {
+                name: entry.name,
+                isDirectory,
+                fullPath,
+                icon: await getIcon(fullPath,isDirectory),
+                ...meta
+            }
+        }))
+    ])
+    // 过滤隐藏项:Windows 的 Hidden/System 属性,以及点开头的名字
+    const visible = items.filter(item =>
+        !hiddenNames.has(item.name) && !item.name.startsWith('.')
+    )
+    return visible.sort((a,b) => {
         if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1: 1
         return a.name.localeCompare(b.name,'zh-CN')
     })
@@ -64,6 +78,8 @@ ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动�
 //   文件 => size 字节数, mtime 修改时间(毫秒时间戳)
 //   目录 => childCount 直接子项数量(不递归,递归会在大目录上卡死)
 // 任何一项读失败都返回 null,让界面显示成 '-',而不是整个目录读不出来
+// 注意:hidden 不在这里算,因为 Node 拿不到 Windows 的 Hidden/System 属性,
+// 必须整目录批量查,见 getHiddenNames
 const getMeta = async (fullPath, isDirectory) => {
     try {
         const st = await stat(fullPath)
@@ -81,6 +97,52 @@ const getMeta = async (fullPath, isDirectory) => {
         return { size: st.size, mtime, childCount: null }
     } catch {
         return { size: null, mtime: null, childCount: null }
+    }
+}
+
+// 批量查一个目录里哪些条目应该被隐藏,返回名字的 Set
+//
+// 为什么不用 Node 的 fs:实测 fs.stat().mode 在 Windows 上恒为 100666,
+// 完全不带 Hidden/System 信息,三种属性不同的文件读出来一模一样。
+// 所以必须调 Win32 的 GetAttributes,通过 PowerShell 批量做,
+// 一次进程调用处理整个目录,比逐个文件查快得多(根目录约 150ms)。
+//
+// 过滤三种情况,与 Windows 资源管理器默认行为一致:
+//   1. Hidden 属性(attrib +H)
+//   2. System 属性(attrib +S,如 desktop.ini、System Volume Information)
+//   3. 点开头(.git、.gitignore 这类跨平台的隐藏约定)
+const getHiddenNames = async (dirPath) => {
+    // 用环境变量传路径,避免路径里的引号/中文在命令行拼接时出问题
+    const ps = [
+        // 强制 UTF8 输出,否则中文文件名会变成乱码
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+        '$ErrorActionPreference = "SilentlyContinue"',
+        '$items = [System.IO.Directory]::GetFileSystemEntries($env:EXPLORER_DIR)',
+        'foreach ($p in $items) {',
+        '  $a = [System.IO.File]::GetAttributes($p)',
+        '  $h = ($a -band [System.IO.FileAttributes]::Hidden) -ne 0',
+        '  $s = ($a -band [System.IO.FileAttributes]::System) -ne 0',
+        '  if ($h -or $s) { [System.IO.Path]::GetFileName($p) }',
+        '}'
+    ].join('\n')
+
+    try {
+        const { stdout } = await execFileAsync('powershell.exe', [
+            '-NoProfile', '-NonInteractive', '-Command', ps
+        ], {
+            env: { ...process.env, EXPLORER_DIR: dirPath },
+            windowsHide: true, // 不弹黑框
+            maxBuffer: 10 * 1024 * 1024,
+            encoding: 'utf8',
+            timeout: 10000 // 超过 10 秒放弃,不让界面卡死
+        })
+        return new Set(
+            stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+        )
+    } catch {
+        // PowerShell 调用失败(被策略禁止、超时等)=> 退化成"没有隐藏项",
+        // 宁可多显示几个文件,也不要因为过滤失败导致整个目录读不出来
+        return new Set()
     }
 }
 

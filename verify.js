@@ -329,6 +329,22 @@ const findFreeName = async (dir, name, existing) => {
         check(`样式类 .${c} 已定义`, new RegExp(`\\.${c}[\\s,{]`).test(appSrc))
     }
 
+    // ===== ⑭ 隐藏文件过滤 =====
+    console.log('⑭ 隐藏文件过滤')
+    // Node 的 stat.mode 在 Windows 上不带 Hidden/System 信息（实测恒为 100666），
+    // 所以必须走 PowerShell 批量查。这条检查防止以后有人"优化"成用 mode 判断
+    check('用 PowerShell 批量查隐藏属性', mainSrc.includes('execFileAsync') && mainSrc.includes('GetAttributes'))
+    check('查 Hidden 属性', mainSrc.includes('FileAttributes]::Hidden'))
+    check('查 System 属性', mainSrc.includes('FileAttributes]::System'))
+    check('强制 UTF8 输出（中文名不乱码）', mainSrc.includes('[Console]::OutputEncoding'))
+    check('PowerShell 不弹黑框', mainSrc.includes('windowsHide: true'))
+    check('PowerShell 有超时保护', /execFileAsync[\s\S]{0,600}timeout:/.test(mainSrc))
+    check('PowerShell 失败时降级不报错', /catch\s*\{\s*\n\s*\/\/[\s\S]{0,300}return new Set\(\)/.test(mainSrc))
+    check('过滤点开头的名字', mainSrc.includes("startsWith('.')"))
+    check('read-dir 里应用了过滤', /hiddenNames\.has\(item\.name\)/.test(mainSrc))
+    // 不能用 mode 判断（会失效）
+    check('没有误用 mode 判断隐藏', !/mode\s*&\s*0o[24]/.test(mainSrc))
+
     // ===== 汇总 =====
     console.log('')
     if (failed === 0) {
