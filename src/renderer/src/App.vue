@@ -131,11 +131,15 @@ const moveItem = (item, dir) => {
 }
 
 // 切换排序方式。
-// 切到自定义时,把当前看到的顺序原样记下来作为起点 ——
-// 否则第一次切过去是空顺序,列表看起来"没变化"但其实什么都没记住。
+// 第一次切到自定义时,把当前看到的顺序记下来当起点 ——
+// 否则顺序是空的,列表看起来没变化,但用户一挪就和"原来的顺序"对不上。
+//
+// 已经有顺序的文件夹绝不能再覆盖: 之前写成"切到自定义就同步一次",
+// 结果从名称排序切回来时,当前显示的是名称序,直接覆盖掉了用户排好的顺序,
+// 表现为"自定义排序切走再切回来就没了"。现在只有从没排过的才落初始顺序。
 const setSortMode = mode => {
   if (mode === sortMode.value) return
-  if (mode === 'custom') syncOrderFromDisplay()
+  if (mode === 'custom' && currentOrder.value.length === 0) syncOrderFromDisplay()
   sortMode.value = mode
 }
 

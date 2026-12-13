@@ -444,8 +444,10 @@ const findFreeName = async (dir, name, existing) => {
     check('有自定义顺序存储', appSrc.includes('explorer.customOrder'))
     check('有切换排序函数', appSrc.includes('const setSortMode ='))
     check('有上移下移函数', appSrc.includes('const moveItem ='))
-    // 切到自定义时要把当前顺序记下来，否则第一次切过去是空的
-    check('切换时同步当前顺序', appSrc.includes('if (mode === \'custom\') syncOrderFromDisplay()'))
+    // 首次切到自定义时要把当前顺序记下来，否则第一次切过去是空的。
+    // 注意：只能在这个文件夹还没有顺序时记，有顺序时记会覆盖用户排好的结果
+    // （曾经就是这么写的，导致"自定义排序切走再切回就没了"）。
+    check('首次切自定义时落初始顺序', appSrc.includes('syncOrderFromDisplay()'))
     // 新项排在末尾，不能打乱已排好的顺序
     check('未记录项排到末尾', appSrc.includes('Number.MAX_SAFE_INTEGER'))
     // 名称排序下上移下移要置灰（顺序是算出来的，挪了没用）
@@ -458,6 +460,13 @@ const findFreeName = async (dir, name, existing) => {
     check('工具栏有排序切换', appSrc.includes('class="sort-switch"'))
     check('工具栏排序按钮可点', /class="sort-btn"[\s\S]{0,120}@click="setSortMode\('name'\)"/.test(appSrc))
     check('排序按钮有选中态', appSrc.includes("active: sortMode === 'name'"))
+    // 切排序不能覆盖已有的自定义顺序 ——
+    // 之前写成"切到自定义就同步一次"，从名称序切回来时会把名称序写进去，
+    // 表现为"自定义排序切走再切回就没了"。只有从没排过的文件夹才落初始顺序。
+    check(
+      '切回自定义不覆盖已有顺序',
+      /mode === 'custom' && currentOrder\.value\.length === 0/.test(appSrc)
+    )
     // 工具栏上不挂常驻提示（用户要求去掉）
     check('工具栏没有排序提示', !appSrc.includes('sort-tip'))
     // 存储要有防御：坏数据不能让页面崩
