@@ -345,6 +345,14 @@ const findFreeName = async (dir, name, existing) => {
     // 不能用 mode 判断（会失效）
     check('没有误用 mode 判断隐藏', !/mode\s*&\s*0o[24]/.test(mainSrc))
 
+    // ===== ⑮ 窗口外观（不显示默认菜单栏） =====
+    console.log('⑮ 窗口外观')
+    // Electron 默认会挂 File/Edit/View/Window 菜单，那是调试用的，不该出现在成品里
+    check('窗口调用了 setMenu(null)', mainSrc.includes('win.setMenu(null)'))
+    check('应用级菜单也置空', mainSrc.includes('Menu.setApplicationMenu(null)'))
+    check('从 electron 导入了 Menu', /import\s*\{[^}]*\bMenu\b[^}]*\}\s*from\s*'electron'/.test(mainSrc))
+    check('设置了 autoHideMenuBar', mainSrc.includes('autoHideMenuBar: true'))
+
     // ===== 汇总 =====
     console.log('')
     if (failed === 0) {

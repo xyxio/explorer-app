@@ -2,7 +2,9 @@
 // BrowserWindow 窗口 => const win = new BrowserWindow 
 // ipcMain 主进程接收信息 => ipcMain.handle()
 // shell 操作系统的命令行外壳
-import {app,BrowserWindow,ipcMain,shell} from 'electron'
+// Menu 应用菜单。不主动设置的话 Electron 会挂上一套默认菜单
+// (File/Edit/View/Window),那是给调试用的,不该出现在成品界面里
+import {app,BrowserWindow,ipcMain,shell,Menu} from 'electron'
 // node: 前缀表示这是node内置模块,不用去node_modules里找
 // join用于路径拼接
 // dirname具体到路径而不是文件名(即取上一级)
@@ -173,11 +175,20 @@ const createWindow = () => {
     const win = new BrowserWindow({
         width: 1000,
         height: 700,
+        // 菜单栏由我们自己控制(见下面 setMenu(null)),不让 Electron 自动挂默认菜单
+        autoHideMenuBar: true,
         // 指定preload窗口的路径, 用__dirname找main,然后../找out
         webPreferences: {
             preload: join(__dirname,'../preload/index.js')
         }
     })
+    // 去掉 Electron 自带的 File/Edit/View/Window 菜单。
+    // 那套菜单是给开发调试用的(里面全是 reload、devtools 之类的项),
+    // 不该出现在成品界面里。设置菜单之类的 UI 以后自己用页面画。
+    // 注意:必须在窗口创建之后调用,而且要传 null 而不是空数组——
+    // 传 [] 在部分平台上仍会留一条空的菜单栏占位。
+    win.setMenu(null)
+    Menu.setApplicationMenu(null)
     // 通过查环境变量表(程序启动时自带的键值对,process.env)是生产or开发主进程
     // 这里的URL是指localhost:5173,当这个端口有服务器时就会按开发模式处理
     if(process.env.ELECTRON_RENDERER_URL){
