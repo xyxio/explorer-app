@@ -215,6 +215,89 @@ const revealPath = async path => {
   </div>
 </template>
 
+<style>
+/* ===== 主题变量 =====
+   注意这个 style 块没有 scoped,变量要定义在 :root 上,
+   这样 TreeNode.vue 的 scoped 样式也能读到同一套变量。
+   深色跟随系统设置,用 prefers-color-scheme 自动切换。 */
+:root {
+  /* 浅色(默认) */
+  --bg: #ffffff;
+  --bg-hover: #f0f0f0;
+  --bg-selected: #cfe3ff;
+  --text: #1f1f1f;
+  --text-dim: #888;
+  --border: #ddd;
+  --btn-bg: #f5f5f5;
+  --btn-text: #1f1f1f;
+  --err-bg: #fde8e8;
+  --err-text: #a11;
+  --err-border: #f5b5b5;
+  color-scheme: light;
+}
+
+/* 系统是深色时自动换一套 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e1e;
+    --bg-hover: #2d2d2d;
+    --bg-selected: #094771;
+    --text: #d4d4d4;
+    --text-dim: #8a8a8a;
+    --border: #3c3c3c;
+    --btn-bg: #2d2d2d;
+    --btn-text: #d4d4d4;
+    --err-bg: #3a1d1d;
+    --err-text: #f48771;
+    --err-border: #5a2a2a;
+    color-scheme: dark;
+  }
+}
+
+/* 全局底色和文字色:让窗口本身不再是刺眼的白 */
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  font-size: 14px;
+}
+
+/* 按钮统一走变量,否则深色下系统默认按钮会是白底黑字 */
+button {
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 滚动条也跟着主题走,否则深色下右侧会挂一条刺眼的浅灰条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+</style>
+
 <style scoped>
 /* 错误条:红色背景,横在最上面,不挡住内容 */
 .error-bar {
@@ -223,22 +306,22 @@ const revealPath = async path => {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  background: #fde8e8;
-  color: #a11;
-  border-bottom: 1px solid #f5b5b5;
+  background: var(--err-bg);
+  color: var(--err-text);
+  border-bottom: 1px solid var(--err-border);
   font-size: 13px;
 }
 .error-bar .close {
   border: none;
   background: transparent;
-  color: #a11;
+  color: var(--err-text);
   cursor: pointer;
   font-size: 16px;
   line-height: 1;
 }
 /* 读取中的提示,灰色小字 */
 .loading {
-  color: #888;
+  color: var(--text-dim);
   font-size: 13px;
 }
 /* 布局:盘符条在最上面,下面是左右两栏 */
@@ -249,13 +332,13 @@ const revealPath = async path => {
 }
 .drives {
   padding: 4px;
-  border-bottom: 1px solid #ddd;
+  border-bottom: 1px solid var(--border);
 }
 .drives button {
   margin-right: 4px;
 }
 .drives button.active {
-  background: #cfe3ff;
+  background: var(--bg-selected);
 }
 .body {
   display: flex;
@@ -266,7 +349,7 @@ const revealPath = async path => {
 .tree {
   width: 260px;
   overflow: auto;
-  border-right: 1px solid #ddd;
+  border-right: 1px solid var(--border);
   flex-shrink: 0;
 }
 /* 文件列表占满剩余空间,超出滚动 */
@@ -290,13 +373,13 @@ li .icon {
     margin-right: 2px;
 }
 li:hover {
-  background: #f0f0f0;
+  background: var(--bg-hover);
 }   
 li.selected {
-  background: #cfe3ff;
+  background: var(--bg-selected);
 }
 li.selected:hover {
-  background: #cfe3ff;
+  background: var(--bg-selected);
 }
 /* 树的节点行:箭头和名字平分点击区域,互不干扰 */
 .node {
@@ -308,9 +391,9 @@ li.selected:hover {
 .node .arrow {
   width: 12px;
   display: inline-block;
-  color: #888;
+  color: var(--text-dim);
 }
 .node span.active {
-  background: #cfe3ff;
+  background: var(--bg-selected);
 }
 </style>

@@ -50,11 +50,11 @@ const emit = defineEmits(['toggle', 'open'])
   width: 14px;
   display: inline-block;
   text-align: center;
-  color: #666;
+  color: var(--text-dim);
   font-weight: bold;
 }
 .node span.active {
-  background: #cfe3ff;
+  background: var(--bg-selected);
 }
 .children {
   margin: 0;
