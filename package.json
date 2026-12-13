@@ -5,7 +5,8 @@
     "main": "out/main/index.js",
     "scripts": {
         "dev": "electron-vite dev",
-        "build": "electron-vite build"
+        "build": "electron-vite build",
+        "verify": "node verify.js"
     },
     "author": "xyx15x",
     "license": "MIT",

@@ -104,6 +104,7 @@ D:\DSH\个性化资源管理器软件\
 ├── package.json               依赖、脚本、main 字段
 ├── package-lock.json          精确版本锁定（必须入库）
 ├── electron.vite.config.mjs   三端构建配置
+├── verify.js                  纯 Node 验证脚本,不开窗口,18 项检查
 ├── .gitignore                 排除 node_modules / out / .idea / .vscode
 ├── .gitattributes             * text=auto（统一 LF）
 ├── handoff.md                 本文档
@@ -129,6 +130,7 @@ cd 'D:\DSH\个性化资源管理器软件'
 npm install          # 首次，或换机器
 npm run dev          # 开发，带热更新和 DevTools
 npm run build        # 生产构建
+npm run verify       # 纯 Node 验证，不开窗口，不抢焦点
 ```
 
 ### 环境坑
@@ -350,52 +352,96 @@ git branch -d feature/xxx
 
 ## 九、给 AI 助手的硬性规矩（测试相关）
 
-### 绝对不要用会抢焦点的方式测试
+### 最重要的一条：默认不要开可见窗口
 
-这个项目是自用工具，用户经常在旁边做别的事情。**测试时抢走焦点会打断用户工作。**
+**用户的真实诉求：** 不要让测试窗口盖住他正在看的画面，不要打断他打字。
+他不是在说"软件启动时抢焦点怎么设置"，而是在说**AI 测试期间频繁弹窗打断他**。
+
+所以判定标准是：**能不能在完全不出现在屏幕上的前提下完成验证。**
+
+| 级别 | 做法 | 何时用 |
+|---|---|---|
+| **首选** | 纯 Node / 纯文本验证,一行窗口都不开 | 逻辑类改动:路径运算、排序、错误码提取、数据变换 |
+| **次选** | 构建通过 + 静态检查（grep 关键代码、看产物） | 模板/样式类改动,确认结构正确 |
+| **最后** | 开 Electron 窗口,用 `PrintWindow` 离屏截图 | **只有必须看渲染效果时**,且必须收敛到 1 次 |
+
+**绝对禁止**：
 
 | 禁止 | 原因 |
 |---|---|
-| `SetForegroundWindow` | 抢前台焦点 |
-| `SetWindowPos(HWND_TOPMOST)` | 窗口压在一切之上 |
-| 屏幕抓取（`CopyFromScreen`） | 需要窗口可见且在前台，容易截到别的窗口 |
-| 用记事本 / 计算器 / 画图做测试替身 | 会弹窗、抢焦点 |
+| `SetForegroundWindow` | 直接抢前台,打断用户打字 |
+| `SetWindowPos(HWND_TOPMOST)` | 窗口压在一切之上,盖住用户画面 |
+| 屏幕抓取（`CopyFromScreen`） | 需要窗口可见且在前台,必然盖住用户 |
+| 用记事本 / 计算器 / 画图做测试替身 | 弹窗、抢焦点 |
+| 反复开关窗口跑"回归" | 每次都是一次打断,累积起来非常烦 |
 
-**实测结论（2026-12-13 验证，分三次追踪）**：
+### 实测数据（2026-12-13，500ms 粒度采样）
 
-1. **普通 `Start-Process electron.exe .` 启动 Electron 窗口不抢焦点。**
-   实测启动后 1/2/3/5 秒四次采样，`GetForegroundWindow()` 一直是同一个值（Edge 的窗口），
-   前台窗口完全没变。Electron 主进程 `MainWindowHandle` 已经存在，但没抢前台。
+**Electron 窗口启动瞬间会抢走前台焦点,约 5 秒后自己还回去。**
 
-2. **`-WindowStyle Minimized` 对 Electron 无效。** 那个参数是给 `Start-Process` 创建的控制台进程用的，
-   Electron 自己创建窗口时不认它，实测窗口照样 1101x771 且在前台。
+```
+t≈0.5s   DeepSeek Harness → electron(13516)   ← 抢走了
+t≈5.0s   electron → DeepSeek Harness(24464)   ← 还回去了
+```
 
-3. **`SetForegroundWindow` 和 `SetWindowPos(HWND_TOPMOST)` 会立刻抢走焦点。**
-   这是之前打断用户的直接原因，已经废除，以后截图一律用 `PrintWindow`。
+之前用 1 秒以上粒度采样会**漏掉这个窗口期**,误判成"不抢焦点"。
+这个 5 秒的窗口期足够打断用户正在打的一段字。
 
-4. **另一个隐藏元凶：DSH 宿主进程本身会抢焦点。**
-   实测在第 8 秒时前台窗口从 Edge 变成了 `DeepSeek Harness.exe` 的窗口。
-   这和本次测试无关，是 DSH 自己的 GUI 在后台跳出来。
-   如果用户抱怨"经常被打断"，先看抢焦点的是哪个进程：
+**其他实测结论**：
 
-   ```powershell
-   Add-Type @"
-   using System;
-   using System.Runtime.InteropServices;
-   public class WF {
-     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-   }
-   "@
-   $fg = [WF]::GetForegroundWindow()
-   $pid_ = 0
-   [WF]::GetWindowThreadProcessId($fg, [ref]$pid_) | Out-Null
-   Get-Process -Id $pid_ | Select-Object Id, ProcessName, MainWindowTitle
-   ```
+1. **`-WindowStyle Minimized` 对 Electron 无效。** 那个参数是给 `Start-Process` 创建的控制台进程用的,
+   Electron 自己创建窗口时不认它,实测窗口照样 1101x771。
+2. **DSH 宿主进程本身也会在后台抢焦点。** 这是 DSH 的 GUI 行为,与本项目无关,
+   排查时先确认抢焦点的是哪个进程,别急着怪项目代码。
 
+自查当前前台是谁：
 
-**正确做法**：直接 `Start-Process` 启动（不附加任何窗口操作），用 `PrintWindow` 离屏截取内容。
-窗口可以在后台、被遮挡、甚至最小化。
+```powershell
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class WF {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+}
+"@
+$fg = [WF]::GetForegroundWindow()
+$procId = 0
+[WF]::GetWindowThreadProcessId($fg, [ref]$procId) | Out-Null
+Get-Process -Id $procId | Select-Object Id, ProcessName, MainWindowTitle
+```
+
+### 不开窗口能验证什么（举本项目实例）
+
+项目根目录有一个 **`verify.js`**，就是这套思路的落地。**改完代码先跑它：**
+
+```bash
+npm run verify
+```
+
+它不开任何窗口、不碰焦点，覆盖 18 项检查：
+
+| 组 | 检查什么 |
+|---|---|
+| ① 盘符枚举 | 至少一块盘、格式是 `X:\` |
+| ② 路径拆链 | 从盘符根拆到目标、逐级递增、盘符根边界 |
+| ③ 错误码提取 | 模拟跨 IPC 丢 `code`，从 message 抠出 EPERM/ENOENT/EACCES/EBUSY |
+| ④ 树字段归一化 | `fullPath` → `path`、只留文件夹、无残留字段 |
+| ⑤ 主题变量完整性 | 用到的变量都有定义、有 `prefers-color-scheme`、TreeNode 无硬编码颜色 |
+
+第 ⑤ 组尤其有用：**"一半深一半浅"那个 bug 的根因（TreeNode 写了硬编码颜色）现在有自动检查兜底了。**
+
+其他验证手段：
+
+| 要验证的东西 | 不开窗口的做法 |
+|---|---|
+| 构建是否通过 | `npm run build`,看产物行数和模块数 |
+| 组件是否接对 | `grep` 检查 import、props、事件绑定 |
+| 渲染效果 | **只能开窗口**,用 `PrintWindow` 离屏截图,只做 1 次 |
+
+### 万一必须开窗口：正确写法
+
+用 `PrintWindow` 离屏截取,窗口不需要在前台:
 
 ```powershell
 Add-Type -AssemblyName System.Drawing
@@ -408,8 +454,10 @@ public class W {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 }
 "@
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 $p = Start-Process '.\node_modules\electron\dist\electron.exe' -ArgumentList '.' -PassThru
 Start-Sleep -Seconds 6
+$p.Refresh()
 $h = $p.MainWindowHandle
 $r = New-Object W+RECT
 [W]::GetWindowRect($h, [ref]$r) | Out-Null
@@ -419,25 +467,17 @@ $hdc = $g.GetHdc()
 [W]::PrintWindow($h, $hdc, 2)   # flags=2 是 PW_RENDERFULLCONTENT,Chromium 窗口必须用
 $g.ReleaseHdc($hdc); $g.Dispose()
 $bmp.Save('shot.png', [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()
 Stop-Process -Id $p.Id -Force
 ```
 
-**验证是否抢了焦点**（自查用）：
-
-```powershell
-$before = [WFg]::GetForegroundWindow()
-# ... 启动并测试 ...
-$after = [WFg]::GetForegroundWindow()
-"是否抢焦点: $($before -ne $after)"
-```
-
-**验证数据而非截图**：如果只是想确认逻辑对不对，用 `executeJavaScript` 把结果读回来，
-完全不用看窗口、也不用截图。例如对比主题变量是否生效、树数据是否正确。
+**注意**:`PrintWindow` 不碰焦点,但**启动 Electron 本身仍会抢 5 秒焦点**。
+所以这仍然是"最后手段",不是"安全做法"。
 
 ### 如果用临时主进程做调试
 
-`electron.exe` 的第一个参数被当作 **app 目录**，它读的是该目录的 `package.json` 的 `main` 字段。
-想跑自定义入口，就要建一个临时目录，自备 `package.json`：
+`electron.exe` 的第一个参数被当作 **app 目录**,它读的是该目录的 `package.json` 的 `main` 字段。
+想跑自定义入口,就要建一个临时目录,自备 `package.json`:
 
 ```
 .dbgapp/
@@ -445,7 +485,17 @@ $after = [WFg]::GetForegroundWindow()
 └── main.js          require('../out/main/index.js') 后再加探针
 ```
 
-`.dbgapp` 这类临时目录**用完立刻删**，不要留在仓库里，更不要提交。
+`.dbgapp` 这类临时目录**用完立刻删**,不要留在仓库里,更不要提交。
+
+### 收尾检查
+
+每次测试结束必须做:
+
+```bash
+git status --short          # 确认没有临时文件被带进仓库
+tasklist | grep -i electron # 确认没有残留 Electron 进程占着
+rm -f .*.png .dbgapp -r     # 清掉截图和临时目录
+```
 
 ---
 
