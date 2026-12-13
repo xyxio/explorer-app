@@ -177,6 +177,17 @@ const startResize = e => {
   // 拖动时给 body 加个类,让光标保持成 col-resize(鼠标移出手柄也不会变)
   document.body.classList.add('col-resizing')
 
+  // 关键:pointerdown 时浏览器会把指针"隐式捕获"到当前元素上。
+  // 手柄只有 10px 宽,鼠标一拖出去,pointermove 就全派发给手柄自己,
+  // 而我们的监听挂在 window 上 —— 事件根本冒泡不上来,表现就是"拖不动"。
+  // 显式捕获到 target 上并保证后续事件仍能冒泡到 window,是最稳的做法。
+  const captureEl = e.currentTarget
+  try {
+    captureEl.setPointerCapture?.(e.pointerId)
+  } catch {
+    // 捕获失败不影响 mouse 兜底
+  }
+
   const onMove = ev => {
     const delta = ev.clientX - startX
     // 先按拖动量算出想要的大小列宽度,再夹到合法区间
@@ -191,21 +202,27 @@ const startResize = e => {
   const onUp = () => {
     dragColumn.value = null
     document.body.classList.remove('col-resizing')
-    window.removeEventListener('pointermove', onMove)
-    window.removeEventListener('pointerup', onUp)
+    try {
+      captureEl.releasePointerCapture?.(e.pointerId)
+    } catch {
+      // 已经释放过就算了
+    }
+    window.removeEventListener('pointermove', onMove, true)
+    window.removeEventListener('pointerup', onUp, true)
     // 兜底事件也要一起摘掉,否则拖完还挂着监听
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
+    window.removeEventListener('mousemove', onMove, true)
+    window.removeEventListener('mouseup', onUp, true)
     saveColumnWidths()
   }
-  // 监听挂在 window 上:鼠标拖得比手柄快也不会丢事件。
+  // 监听挂在 window 上,并用捕获阶段(capture=true)监听:
+  // 这样即使事件被手柄捕获、不冒泡,也能在 window 的捕获阶段拿到。
   // pointer 和 mouse 两套都监听:正常情况下浏览器会同时派发两者,
-  // 但某些环境(比如合成事件、老版 WebView)只有其中一套,双保险更稳。
+  // 但某些环境只有其中一套,双保险更稳。
   // onMove 是幂等的(每次都按 startX 算绝对位置),重复触发不会累积误差。
-  window.addEventListener('pointermove', onMove)
-  window.addEventListener('pointerup', onUp)
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
+  window.addEventListener('pointermove', onMove, true)
+  window.addEventListener('pointerup', onUp, true)
+  window.addEventListener('mousemove', onMove, true)
+  window.addEventListener('mouseup', onUp, true)
 }
 
 // ===== 路径输入框 =====
@@ -1206,9 +1223,13 @@ ul {
 }
 .file-list .col-resizer {
   position: absolute;
-  /* 推到列外:列宽 -13px 是 gap(8px)+ 手柄半宽(5px),
-     让手柄中心落在"大小列右边界"上 */
-  right: -13px;
+  /* 往右推出列外,让手柄中心落在"大小列右边界"上。
+     gap 是 8px,手柄宽 10px:
+     right: -13px 会让手柄左边缘在列尾内 3px、右边缘探出 7px,
+     视觉上线贴着"大小"的右边太紧、又蹭到"修改时间"。
+     改成 -9px:手柄左边缘在列尾内 4px、右边缘探出 1px,
+     线更靠近两列正中间,两边都留出空隙。 */
+  right: -9px;
   top: 50%;
   transform: translateY(-50%);
   width: 10px;
