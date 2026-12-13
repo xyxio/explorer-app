@@ -160,6 +160,13 @@ const cancelEditPath = () => {
 // ===== 目录树全展开/全折叠 =====
 const treeBusy = ref(false) // 全展开可能读很多目录,期间禁用按钮
 
+// 侧边栏是否收起(整栏隐藏,不是节点折叠)
+// 收起后左侧只留一条窄边,点上面的箭头展开
+const sidebarCollapsed = ref(false)
+const toggleSidebar = () => {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+}
+
 // 全折叠:清空展开集合
 const collapseAll = () => {
   expandedSet.value = new Set()
@@ -561,24 +568,42 @@ const revealPath = async path => {
     <!-- 注:原来的盘符按钮条已去掉。树的最顶层就是盘符,功能完全重合,
          留着只是占一行高度 -->
     <div class="body">
-      <!-- 第二层:目录树。作用是递归,节点自己渲染自己 -->
-      <!-- 右键树空白处可以收起/展开整棵树 -->
-      <div class="tree" @contextmenu.self="onTreeBlankContextMenu">
-        <ul @contextmenu.self="onTreeBlankContextMenu">
-          <li v-for="drive in drives" :key="drive.path">
-            <TreeNode
-              :node="drive"
-              :depth="0"
-              :current-path="currentPath"
-              :is-expanded="isExpanded"
-              :children-of="childrenOf"
-              @toggle="toggleNode"
-              @open="openNode"
-            />
-          </li>
-        </ul>
-        <!-- 节点之外的大片空白也要能右键 -->
-        <div class="tree-blank" @contextmenu.prevent="onTreeBlankContextMenu"></div>
+      <!-- 第二层:侧边栏(目录树)。可以整栏收起,收起后留一条窄边 -->
+      <!-- 右键树空白处可以收起/展开整棵树(节点层面,不是整栏) -->
+      <div class="tree" :class="{ collapsed: sidebarCollapsed }">
+        <!-- 展开状态:顶部一条标题栏,右边是收起按钮 -->
+        <div v-if="!sidebarCollapsed" class="tree-head">
+          <span class="tree-title">目录树</span>
+          <button class="tree-toggle" title="收起侧边栏" @click="toggleSidebar">‹</button>
+        </div>
+
+        <template v-if="!sidebarCollapsed">
+          <ul @contextmenu.self="onTreeBlankContextMenu">
+            <li v-for="drive in drives" :key="drive.path">
+              <TreeNode
+                :node="drive"
+                :depth="0"
+                :current-path="currentPath"
+                :is-expanded="isExpanded"
+                :children-of="childrenOf"
+                @toggle="toggleNode"
+                @open="openNode"
+              />
+            </li>
+          </ul>
+          <!-- 节点之外的大片空白也要能右键 -->
+          <div class="tree-blank" @contextmenu.prevent="onTreeBlankContextMenu"></div>
+        </template>
+
+        <!-- 收起状态:只剩一条窄边,上面一个展开按钮 -->
+        <button
+          v-else
+          class="tree-expand-btn"
+          title="展开侧边栏"
+          @click="toggleSidebar"
+        >
+          ›
+        </button>
       </div>
 
       <!-- 第三层:文件列表 -->
@@ -698,6 +723,8 @@ const revealPath = async path => {
   --err-border: #f5b5b5;
   /* 危险操作(删除/覆盖)的前景色,红底白字 */
   --danger-text: #ffffff;
+  /* 树节点的展开三角。比 --text-dim 深一点,浅色背景上要看得清 */
+  --arrow: #6b6b6b;
   color-scheme: light;
 }
 
@@ -716,6 +743,8 @@ const revealPath = async path => {
     --err-text: #f48771;
     --err-border: #5a2a2a;
     --danger-text: #ffffff;
+    /* 深色背景上三角要亮一些才看得清 */
+    --arrow: #b0b0b0;
     color-scheme: dark;
   }
 }
@@ -839,6 +868,45 @@ button:disabled {
   /* 让树的空白区域撑满,右键点空白处能触发收起/展开菜单 */
   display: flex;
   flex-direction: column;
+}
+/* 收起后只留一条窄边,不占地方但还能点开 */
+.tree.collapsed {
+  width: 28px;
+  overflow: hidden;
+  align-items: center;
+  padding-top: 6px;
+}
+/* 侧边栏顶部标题栏 */
+.tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 6px 4px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.tree-title {
+  font-size: 12px;
+  color: var(--text-dim);
+  user-select: none;
+}
+/* 收起按钮:小而低调,不抢注意力 */
+.tree-toggle {
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  line-height: 1;
+  font-size: 15px;
+  border-radius: 3px;
+}
+/* 收起后窄边上的展开按钮 */
+.tree-expand-btn {
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  line-height: 1;
+  font-size: 15px;
+  border-radius: 3px;
 }
 /* 树节点之外剩下的空白,用于接收右键 */
 .tree-blank {

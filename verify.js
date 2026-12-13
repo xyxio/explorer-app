@@ -119,6 +119,18 @@ if (existsSync(treePath)) {
     // TreeNode 不应该有硬编码颜色（必须全部走变量），否则深浅色会割裂
     const hardcoded = [...treeSrc.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map(m => m[0])
     check('TreeNode.vue 无硬编码颜色', hardcoded.length === 0, hardcoded.length ? '发现:' + hardcoded.join(',') : '')
+
+    // 展开箭头用 CSS 三角形画，不能用字符。
+    // 字符依赖字体字形，之前用 ▸/▾ 在中文环境下退化成了 ○，用 ＋/− 又和资源管理器不像。
+    check('箭头不再用字符（＋ − ▸ ▾ ○）', !/[＋−▸▾○▶▼]/.test(treeSrc),
+        /[＋−▸▾○▶▼]/.test(treeSrc) ? '仍残留字符箭头' : '')
+    check('箭头用 border 画三角', /border-width:\s*5px 0 5px 7px/.test(treeSrc))
+    check('展开态用 rotate 旋转', /\.arrow\.expanded[\s\S]{0,60}rotate\(90deg\)/.test(treeSrc))
+    check('三角颜色走变量', /border-color:[^;]*var\(--arrow\)/.test(treeSrc))
+    // 树的 ul/li 必须去掉默认圆点，否则会出现一排 ○
+    check('子列表去掉圆点', /\.children\s*\{[\s\S]{0,120}list-style:\s*none/.test(treeSrc))
+    // 展开态通过类名控制，而不是切换字符
+    check('展开态绑定 expanded 类', /:class="\{ expanded: isExpanded/.test(treeSrc))
 }
 
 // ===== ⑥ 文件操作：名称校验与重名生成 =====
@@ -374,7 +386,9 @@ const findFreeName = async (dir, name, existing) => {
     check('样式里没有 .tree-tools', !/\.tree-tools[\s,{]/.test(appSrc))
     // 改成右键
     check('有树空白处右键处理', appSrc.includes('onTreeBlankContextMenu'))
-    check('树容器绑定了右键', /class="tree"[\s\S]{0,80}@contextmenu/.test(appSrc))
+    // 右键绑在 ul 和空白填充区上（树容器本身加了侧边栏切换，不再绑右键）
+    check('树列表绑定了右键', /<ul[\s\S]{0,80}@contextmenu\.self="onTreeBlankContextMenu"/.test(appSrc))
+    check('树空白填充区绑定了右键', /class="tree-blank"[\s\S]{0,60}@contextmenu/.test(appSrc))
     check('树空白填充区存在', appSrc.includes('tree-blank'))
     check('样式类 .tree-blank 已定义', /\.tree-blank[\s,{]/.test(appSrc))
     // 两个菜单项都要有处理分支
@@ -386,6 +400,25 @@ const findFreeName = async (dir, name, existing) => {
     check('展开中禁用展开项', /tree-expand'[\s\S]{0,80}disabled: treeBusy/.test(appSrc))
     // 有展开项时把"收起"排前面，没有时把"展开"排前面
     check('菜单项顺序随状态调整', appSrc.includes('const hasExpanded'))
+
+    // ===== ⑱ 侧边栏整栏收起 =====
+    console.log('⑱ 侧边栏收起')
+    // 这和"树的节点折叠"是两回事：那个是折叠节点，这个是整栏隐藏
+    check('有 sidebarCollapsed 状态', appSrc.includes('const sidebarCollapsed'))
+    check('有 toggleSidebar 切换函数', appSrc.includes('const toggleSidebar'))
+    check('侧边栏绑定了 collapsed 类', /class="tree"[\s\S]{0,60}:class="\{ collapsed: sidebarCollapsed \}"/.test(appSrc))
+    check('展开态有收起按钮', appSrc.includes('class="tree-toggle"'))
+    check('收起态有展开按钮', appSrc.includes('class="tree-expand-btn"'))
+    check('样式类 .tree.collapsed 已定义', /\.tree\.collapsed[\s,{]/.test(appSrc))
+    check('样式类 .tree-head 已定义', /\.tree-head[\s,{]/.test(appSrc))
+    // 收起时树的内容不能还渲染着（否则只是看不见但还在跑）
+    check('收起时不渲染树内容', /v-if="!sidebarCollapsed"[\s\S]{0,300}<TreeNode/.test(appSrc))
+
+    // ===== ⑲ 窗口标题 =====
+    console.log('⑲ 窗口标题')
+    const htmlSrc = readFileSync('src/renderer/index.html', 'utf8')
+    check('标题已改为资源管理器', /<title>资源管理器<\/title>/.test(htmlSrc))
+    check('没有残留的默认标题', !htmlSrc.includes('index.html中的title'))
 
     // ===== 汇总 =====
     console.log('')

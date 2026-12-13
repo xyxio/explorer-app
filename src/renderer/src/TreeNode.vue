@@ -14,10 +14,14 @@ const emit = defineEmits(['toggle', 'open'])
 
 <template>
   <div class="node">
-    <!-- 箭头只管展开/折叠。用 ＋/− 而不是 ▸/▾,避免中文字体缺字形时退化成怪符号 -->
-    <span class="arrow" @click.stop="emit('toggle', node.path)">
-      {{ isExpanded(node.path) ? '−' : '＋' }}
-    </span>
+    <!-- 箭头只管展开/折叠。用 CSS 画三角形而不是字符:
+         字符依赖字体有没有对应字形,缺字形时会退化成圆圈之类的怪符号;
+         CSS 三角形用 border 画,形状/大小/颜色/旋转都能精确控制,也不会因字体变化 -->
+    <span
+      class="arrow"
+      :class="{ expanded: isExpanded(node.path) }"
+      @click.stop="emit('toggle', node.path)"
+    ></span>
     <!-- 名字只管进入目录 -->
     <span :class="{ active: currentPath === node.path }" @click.stop="emit('open', node)">
       📁 {{ node.name }}
@@ -46,18 +50,41 @@ const emit = defineEmits(['toggle', 'open'])
   gap: 2px;
   white-space: nowrap;
 }
+/* 三角形箭头:用 border 画出来的实心三角,指向右(折叠态)
+   原理:元素宽高为 0,靠三条边框拼出三角。
+   右边框有颜色、其余透明 => 得到一个指向左的三角,所以默认指向右用左边框 */
 .node .arrow {
-  width: 14px;
-  display: inline-block;
-  text-align: center;
-  color: var(--text-dim);
-  font-weight: bold;
+  width: 0;
+  height: 0;
+  flex-shrink: 0;
+  /* 给一个固定的占位宽度,否则不同节点名字会左右错位 */
+  margin: 0 5px 0 3px;
+  border-style: solid;
+  /* 三角尺寸:上下各 5px、左边 7px。太小在深色背景上几乎看不见 */
+  border-width: 5px 0 5px 7px; /* 上 右 下 左:左边框有宽度,右边为 0 */
+  border-color: transparent transparent transparent var(--arrow);
+  cursor: pointer;
+  /* 折叠态指向右,展开态旋转 90 度指向下 */
+  transition: transform 0.12s ease;
+  transform-origin: 3px 50%;
+}
+.node .arrow.expanded {
+  transform: rotate(90deg);
+}
+/* 悬停时颜色变亮,提示可点 */
+.node .arrow:hover {
+  border-left-color: var(--text);
 }
 .node span.active {
   background: var(--bg-selected);
 }
+/* 去掉浏览器给 ul/li 的默认圆点。树是自定义结构,不需要列表符号 */
 .children {
   margin: 0;
   padding-left: 12px;
+  list-style: none;
+}
+.children li {
+  list-style: none;
 }
 </style>
