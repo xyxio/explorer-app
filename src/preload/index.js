@@ -12,7 +12,22 @@ contextBridge.exposeInMainWorld('api',{
     getParentPath: (dirPath) => ipcRenderer.invoke('parent-path',dirPath), 
     openFile: (filePath) => ipcRenderer.invoke('open-file',filePath),
     // 枚举本机所有可用盘符,无参数
-    listDrives: () => ipcRenderer.invoke('list-drives')
+    listDrives: () => ipcRenderer.invoke('list-drives'),
+
+    // ===== 文件操作 =====
+    // 新建文件夹/文件,返回新路径
+    mkdir: (parentPath, name) => ipcRenderer.invoke('mkdir', parentPath, name),
+    createFile: (parentPath, name) => ipcRenderer.invoke('create-file', parentPath, name),
+    // 重命名,返回新路径
+    rename: (oldPath, newName) => ipcRenderer.invoke('rename', oldPath, newName),
+    // 删除到回收站(可恢复)
+    trash: (targetPath) => ipcRenderer.invoke('trash', targetPath),
+    // 复制/移动。sources 是路径数组, destDir 是目标目录
+    // mode: 'copy' | 'move'    onConflict: 'skip' | 'overwrite' | 'rename'
+    transfer: (sources, destDir, mode, onConflict) =>
+        ipcRenderer.invoke('transfer', sources, destDir, mode, onConflict),
+    // 判断路径是否存在
+    pathExists: (targetPath) => ipcRenderer.invoke('path-exists', targetPath)
 })
 
 

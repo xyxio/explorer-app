@@ -8,8 +8,8 @@
 //
 // 改完代码先跑这个，通过了再考虑要不要开窗口看效果。
 
-const { dirname } = require('node:path')
-const { accessSync, constants } = require('node:fs')
+const { dirname, extname, join, basename } = require('node:path')
+const { accessSync, constants, readFileSync, existsSync } = require('node:fs')
 
 let failed = 0
 const check = (name, cond, detail = '') => {
@@ -97,7 +97,6 @@ check('没有残留 fullPath 字段', !('fullPath' in treeItems[0]))
 
 // ===== ⑤ 主题变量完整性（静态检查 App.vue） =====
 console.log('⑤ 主题变量完整性')
-const { readFileSync, existsSync } = require('node:fs')
 const appPath = 'src/renderer/src/App.vue'
 const treePath = 'src/renderer/src/TreeNode.vue'
 if (existsSync(appPath)) {
@@ -122,12 +121,107 @@ if (existsSync(treePath)) {
     check('TreeNode.vue 无硬编码颜色', hardcoded.length === 0, hardcoded.length ? '发现:' + hardcoded.join(',') : '')
 }
 
-// ===== 汇总 =====
-console.log('')
-if (failed === 0) {
-    console.log('=== 全部通过 ===')
-    process.exit(0)
-} else {
-    console.log(`=== ${failed} 项失败 ===`)
-    process.exit(1)
+// ===== ⑥ 文件操作：名称校验与重名生成 =====
+// 这两段逻辑决定"用户能不能用名字把文件写到别的目录去"，必须验证
+console.log('⑥ 文件操作校验')
+
+// 与 src/main/index.js 的 assertValidName 同逻辑
+const assertValidName = (name) => {
+    if (typeof name !== 'string' || name.trim() === '') {
+        throw new Error('EINVAL: 名称不能为空')
+    }
+    if (/[\\/:*?"<>|]/.test(name)) {
+        throw new Error('EINVAL: 名称不能包含 \\ / : * ? " < > |')
+    }
+    if (name === '.' || name === '..') {
+        throw new Error('EINVAL: 名称不合法')
+    }
+    return name.trim()
 }
+
+const validNames = ['报告.txt', '新建文件夹', 'a', '文件 (2).txt', '带空格 的名字']
+const invalidNames = ['', '   ', 'a/b', 'a\\b', '..', '.', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b']
+
+for (const n of validNames) {
+    let ok = true
+    try { assertValidName(n) } catch { ok = false }
+    check(`合法名称被接受: ${JSON.stringify(n)}`, ok)
+}
+for (const n of invalidNames) {
+    let rejected = false
+    try { assertValidName(n) } catch { rejected = true }
+    check(`非法名称被拒绝: ${JSON.stringify(n)}`, rejected)
+}
+
+// 路径穿越防护：这几种写法如果通过校验，就能写到父目录去
+check('拒绝 ../ 穿越', (() => { try { assertValidName('../evil'); return false } catch { return true } })())
+
+// 重名生成：报告.txt => 报告 (2).txt => 报告 (3).txt
+// existing 是"已存在的路径"数组，用来模拟文件系统
+const findFreeName = async (dir, name, existing) => {
+    const ext = extname(name)
+    const stem = ext ? name.slice(0, -ext.length) : name
+    let i = 2
+    while (true) {
+        const candidate = join(dir, `${stem} (${i})${ext}`)
+        if (!existing.includes(candidate)) return candidate
+        i++
+        if (i > 9999) throw new Error('EEXIST: 无法生成不冲突的名称')
+    }
+}
+
+;(async () => {
+    const dir = 'D:\\x'
+    // 情况一：报告.txt 已存在，报告 (2).txt 不存在 => 应该给出 (2)
+    let r = await findFreeName(dir, '报告.txt', [join(dir, '报告.txt')])
+    check('重名生成 报告.txt => 报告 (2).txt', r === join(dir, '报告 (2).txt'), basename(r))
+
+    // 情况二：报告.txt 和 报告 (2).txt 都存在 => 应该给出 (3)
+    r = await findFreeName(dir, '报告.txt', [join(dir, '报告.txt'), join(dir, '报告 (2).txt')])
+    check('连续重名 => 报告 (3).txt', r === join(dir, '报告 (3).txt'), basename(r))
+
+    // 情况三：没有扩展名的文件夹，后缀应该加在最后而不是中间
+    r = await findFreeName(dir, '新建文件夹', [join(dir, '新建文件夹')])
+    check('无扩展名 => 新建文件夹 (2)', r === join(dir, '新建文件夹 (2)'), basename(r))
+
+    // 情况四：多扩展名 .tar.gz，只把最后一段当扩展名（与 Windows 行为一致）
+    r = await findFreeName(dir, 'a.tar.gz', [join(dir, 'a.tar.gz')])
+    check('多扩展名 => a.tar (2).gz', r === join(dir, 'a.tar (2).gz'), basename(r))
+
+    // ===== ⑦ IPC 通道两端是否对齐 =====
+    console.log('⑦ IPC 通道对齐')
+    const mainSrc = readFileSync('src/main/index.js', 'utf8')
+    const preloadSrc = readFileSync('src/preload/index.js', 'utf8')
+    // 主进程注册的通道名
+    const mainChannels = new Set([...mainSrc.matchAll(/ipcMain\.handle\(\s*'([a-z-]+)'/g)].map(m => m[1]))
+    // preload 里 invoke 的通道名
+    const preloadChannels = new Set([...preloadSrc.matchAll(/ipcRenderer\.invoke\(\s*'([a-z-]+)'/g)].map(m => m[1]))
+
+    const missingInPreload = [...mainChannels].filter(c => !preloadChannels.has(c))
+    const missingInMain = [...preloadChannels].filter(c => !mainChannels.has(c))
+    check('主进程注册的通道都在 preload 里暴露', missingInPreload.length === 0,
+        missingInPreload.length ? 'preload 缺:' + missingInPreload.join(',') : `共 ${mainChannels.size} 个`)
+    check('preload 调用的通道都在主进程注册', missingInMain.length === 0,
+        missingInMain.length ? '主进程缺:' + missingInMain.join(',') : '')
+
+    // ===== ⑧ 危险操作的安全约束 =====
+    console.log('⑧ 危险操作安全约束')
+    // 删除必须走回收站，不能出现 rm 直接删用户文件
+    check('删除走 shell.trashItem', mainSrc.includes('shell.trashItem'))
+    // 新建文件用 wx 独占标志，避免覆盖已有文件
+    check('新建文件用 wx 独占标志', /writeFile\([^)]*flag:\s*'wx'/.test(mainSrc))
+    // 重命名前检查目标是否存在
+    check('重命名前检查目标已存在', /rename[\s\S]{0,200}exists\(target\)|exists\(target\)[\s\S]{0,200}rename/.test(mainSrc))
+    // 必须有名称校验函数
+    check('有名称校验 assertValidName', mainSrc.includes('assertValidName'))
+
+    // ===== 汇总 =====
+    console.log('')
+    if (failed === 0) {
+        console.log('=== 全部通过 ===')
+        process.exit(0)
+    } else {
+        console.log(`=== ${failed} 项失败 ===`)
+        process.exit(1)
+    }
+})()

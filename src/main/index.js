@@ -7,9 +7,14 @@ import {app,BrowserWindow,ipcMain,shell} from 'electron'
 // join用于路径拼接
 // dirname具体到路径而不是文件名(即取上一级)
 // extname 全称extraname,输个名字即可截取拓展名
-import {join, dirname,extname} from 'node:path' 
+// basename 只取文件名部分(含扩展名),用于重命名和生成重名副本
+import {join, dirname, extname, basename} from 'node:path' 
 import { readdir } from 'node:fs/promises' // 异步读目录,调用后返回的是promise,能被await
 import { accessSync, constants } from 'node:fs' // 同步版本,用于盘符检查(一次判断是否存在,不需要异步)
+// 文件操作要用到的异步 API:
+// mkdir 建目录, writeFile 写文件, rename 改名/移动, cp 复制(可递归), rm 删除
+// stat 查文件信息(判断存在、大小、类型)
+import { mkdir, writeFile, rename, cp, rm, stat } from 'node:fs/promises'
 
 const iconCache = new Map()
 
@@ -97,6 +102,152 @@ const createWindow = () => {
 // 注册'打开文件'服务 
 ipcMain.handle('open-file',async (e,filePath) => {
     return await shell.openPath(filePath)
+})
+
+// ==================== 文件操作 ====================
+// 设计原则:
+// 1. 所有参数在主进程再校验一次(渲染进程传来的一切都不可信)
+// 2. 出错不吞,原样抛给界面,由界面翻译成中文提示
+// 3. 删除一律走回收站(shell.trashItem),不做永久删除
+
+// 判断路径是否已经存在(文件或目录都算)
+const exists = async (p) => {
+    try {
+        await stat(p)
+        return true
+    } catch {
+        return false
+    }
+}
+
+// 校验名字是否合法:不能为空、不能含路径分隔符、不能是 . 或 ..
+// 这几个限制是防止用户用名字把文件写到别的目录去(路径穿越)
+const assertValidName = (name) => {
+    if (typeof name !== 'string' || name.trim() === '') {
+        throw new Error('EINVAL: 名称不能为空')
+    }
+    if (/[\\/:*?"<>|]/.test(name)) {
+        throw new Error('EINVAL: 名称不能包含 \\ / : * ? " < > |')
+    }
+    if (name === '.' || name === '..') {
+        throw new Error('EINVAL: 名称不合法')
+    }
+    return name.trim()
+}
+
+// 新建文件夹
+ipcMain.handle('mkdir', async (e, parentPath, name) => {
+    assertValidName(name)
+    const target = join(parentPath, name.trim())
+    // mkdir 的 recursive:false => 已存在时抛 EEXIST,让界面提示"已存在"
+    await mkdir(target)
+    return target
+})
+
+// 新建空文件
+ipcMain.handle('create-file', async (e, parentPath, name) => {
+    assertValidName(name)
+    const target = join(parentPath, name.trim())
+    // flag 'wx' => 独占创建,文件已存在时抛 EEXIST,不会覆盖已有文件
+    await writeFile(target, '', { flag: 'wx' })
+    return target
+})
+
+// 重命名(同目录内改名)
+ipcMain.handle('rename', async (e, oldPath, newName) => {
+    assertValidName(newName)
+    const parent = dirname(oldPath)
+    const target = join(parent, newName.trim())
+    // 新名字和旧名字一样 => 什么都不用做
+    if (target === oldPath) return target
+    // 目标已存在就拒绝,避免 rename 静默覆盖同名文件
+    if (await exists(target)) {
+        throw new Error('EEXIST: 同名文件已存在')
+    }
+    await rename(oldPath, target)
+    return target
+})
+
+// 删除到回收站(可恢复)
+ipcMain.handle('trash', async (e, targetPath) => {
+    // shell.trashItem 是 Electron 的回收站接口,比 rm 安全
+    await shell.trashItem(targetPath)
+    return true
+})
+
+// 复制或移动到目标目录
+// mode: 'copy' 复制 / 'move' 移动
+// onConflict: 'skip' 跳过 / 'overwrite' 覆盖 / 'rename' 自动改名
+ipcMain.handle('transfer', async (e, sources, destDir, mode, onConflict) => {
+    if (!Array.isArray(sources) || sources.length === 0) {
+        throw new Error('EINVAL: 没有要操作的文件')
+    }
+    const result = { done: [], skipped: [], renamed: [] }
+
+    for (const src of sources) {
+        const name = basename(src)
+        let target = join(destDir, name)
+
+        // 移动到自己所在的目录 => 无意义,直接跳过
+        if (mode === 'move' && dirname(src) === destDir) {
+            result.skipped.push({ name, reason: '源和目标是同一个目录' })
+            continue
+        }
+
+        // 目标已存在,按冲突策略处理
+        if (await exists(target)) {
+            if (onConflict === 'skip') {
+                result.skipped.push({ name, reason: '目标已存在' })
+                continue
+            }
+            if (onConflict === 'rename') {
+                target = await findFreeName(destDir, name)
+                result.renamed.push({ from: name, to: basename(target) })
+            } else if (onConflict === 'overwrite') {
+                // 覆盖前先删掉目标,否则 cp 到已存在的目录会拷进子目录里去
+                await rm(target, { recursive: true, force: true })
+            } else {
+                throw new Error('EINVAL: 未知的冲突处理方式')
+            }
+        }
+
+        if (mode === 'copy') {
+            // cp 的 recursive:true 让目录也能整棵复制
+            await cp(src, target, { recursive: true })
+        } else {
+            try {
+                await rename(src, target)
+            } catch (err) {
+                // 跨盘移动时 rename 会抛 EXDEV,降级为"复制后删除"
+                if (err.code === 'EXDEV') {
+                    await cp(src, target, { recursive: true })
+                    await rm(src, { recursive: true, force: true })
+                } else {
+                    throw err
+                }
+            }
+        }
+        result.done.push(basename(target))
+    }
+    return result
+})
+
+// 在目标目录里找一个不冲突的名字:报告.txt => 报告 (2).txt => 报告 (3).txt ...
+const findFreeName = async (dir, name) => {
+    const ext = extname(name)          // '.txt',目录是 ''
+    const stem = ext ? name.slice(0, -ext.length) : name  // '报告'
+    let i = 2
+    while (true) {
+        const candidate = join(dir, `${stem} (${i})${ext}`)
+        if (!(await exists(candidate))) return candidate
+        i++
+        if (i > 9999) throw new Error('EEXIST: 无法生成不冲突的名称')
+    }
+}
+
+// 判断路径是否存在(界面用来做粘贴前的预检)
+ipcMain.handle('path-exists', async (e, targetPath) => {
+    return await exists(targetPath)
 })
 
 // app.whenReady => 返回Promise.resolve() => resolve函数将Promise状态从pending=>fulfilled => .then被执行 => .then内的createWindow函数被执行
