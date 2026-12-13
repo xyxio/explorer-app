@@ -313,10 +313,13 @@ const findFreeName = async (dir, name, existing) => {
     check('有路径输入框', appSrc.includes('path-input'))
     check('路径输入支持回车提交', /@keydown\.enter="commitPath"/.test(appSrc))
     check('路径输入支持 Esc 取消', /@keydown\.esc="cancelEditPath"/.test(appSrc))
-    check('有全部展开按钮', appSrc.includes('expandAll'))
-    check('有全部折叠按钮', appSrc.includes('collapseAll'))
+    // 全展开/全折叠已从按钮改成树空白处的右键菜单
+    check('有 expandAll 逻辑', appSrc.includes('const expandAll'))
+    check('有 collapseAll 逻辑', appSrc.includes('const collapseAll'))
     // 全展开必须有深度限制，否则在超大目录上会卡死
     check('全展开有深度限制', appSrc.includes('MAX_EXPAND_DEPTH'))
+    check('全展开有数量上限', appSrc.includes('MAX_EXPAND_NODES'))
+    check('全展开分批并发（界面不冻结）', appSrc.includes('EXPAND_BATCH'))
     check('列表有大小列', appSrc.includes('col-size'))
     check('列表有时间列', appSrc.includes('col-time'))
     // 界面用了 formatSize / formatTime
@@ -324,7 +327,7 @@ const findFreeName = async (dir, name, existing) => {
     check('界面调用 formatTime', appSrc.includes('formatTime(item.mtime)'))
 
     // 新加的 CSS 类必须在样式里定义（防止模板用了但没样式）
-    const cssClasses = ['path-bar', 'path-input', 'tree-tools', 'file-list', 'col-size', 'col-time']
+    const cssClasses = ['path-bar', 'path-input', 'file-list', 'col-size', 'col-time']
     for (const c of cssClasses) {
         check(`样式类 .${c} 已定义`, new RegExp(`\\.${c}[\\s,{]`).test(appSrc))
     }
@@ -363,6 +366,26 @@ const findFreeName = async (dir, name, existing) => {
     check('drives 数据仍在（树要用）', appSrc.includes('drives.value = await window.api.listDrives()'))
     check('树仍渲染盘符', /v-for="drive in drives"[\s\S]{0,200}<TreeNode/.test(appSrc))
     check('全展开仍用 drives 判断当前盘', appSrc.includes('drives.value.find'))
+
+    // ===== ⑰ 树的收起/展开改成右键菜单 =====
+    console.log('⑰ 树的收起/展开')
+    // 原来的按钮条已去掉
+    check('模板里没有树的工具条按钮', !/class="tree-tools"/.test(appSrc))
+    check('样式里没有 .tree-tools', !/\.tree-tools[\s,{]/.test(appSrc))
+    // 改成右键
+    check('有树空白处右键处理', appSrc.includes('onTreeBlankContextMenu'))
+    check('树容器绑定了右键', /class="tree"[\s\S]{0,80}@contextmenu/.test(appSrc))
+    check('树空白填充区存在', appSrc.includes('tree-blank'))
+    check('样式类 .tree-blank 已定义', /\.tree-blank[\s,{]/.test(appSrc))
+    // 两个菜单项都要有处理分支
+    check('菜单有 tree-collapse 项', appSrc.includes("key: 'tree-collapse'"))
+    check('菜单有 tree-expand 项', appSrc.includes("key: 'tree-expand'"))
+    check('tree-collapse 有处理分支', appSrc.includes("case 'tree-collapse'"))
+    check('tree-expand 有处理分支', appSrc.includes("case 'tree-expand'"))
+    // 展开时按钮禁用，避免重复触发
+    check('展开中禁用展开项', /tree-expand'[\s\S]{0,80}disabled: treeBusy/.test(appSrc))
+    // 有展开项时把"收起"排前面，没有时把"展开"排前面
+    check('菜单项顺序随状态调整', appSrc.includes('const hasExpanded'))
 
     // ===== 汇总 =====
     console.log('')

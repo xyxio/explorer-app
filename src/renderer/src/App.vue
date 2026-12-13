@@ -289,6 +289,23 @@ const onBlankContextMenu = (e) => {
   menuShow.value = true
 }
 
+// 右键点到目录树的空白处 => 收起/展开整棵树
+// 树的节点自己会 stopPropagation,所以这里只会收到空白处的右键
+const onTreeBlankContextMenu = (e) => {
+  e.preventDefault()
+  menuTarget.value = null
+  menuPos.value = { x: e.clientX, y: e.clientY }
+  // 树里有任何一个节点是展开的,就把"收起"放在前面(此时收起更有用);
+  // 全都收着的时候,把"展开"放在前面
+  const hasExpanded = expandedSet.value.size > 0
+  const collapse = { key: 'tree-collapse', label: '收起整个目录树' }
+  const expand = { key: 'tree-expand', label: '展开整个目录树', disabled: treeBusy.value }
+  menuItems.value = hasExpanded
+    ? [collapse, expand]
+    : [expand, collapse]
+  menuShow.value = true
+}
+
 const onMenuSelect = (key) => {
   const item = menuTarget.value
   menuShow.value = false
@@ -302,6 +319,9 @@ const onMenuSelect = (key) => {
     case 'new-file': return askCreate('file')
     case 'paste': return doPaste()
     case 'refresh': return loadDir()
+    // 树的操作不针对某一项,所以不看 menuTarget
+    case 'tree-collapse': return collapseAll()
+    case 'tree-expand': return expandAll()
   }
 }
 
@@ -542,15 +562,9 @@ const revealPath = async path => {
          留着只是占一行高度 -->
     <div class="body">
       <!-- 第二层:目录树。作用是递归,节点自己渲染自己 -->
-      <div class="tree">
-        <!-- 树的全展开/全折叠工具条 -->
-        <div class="tree-tools">
-          <button :disabled="treeBusy" @click="expandAll">
-            {{ treeBusy ? '展开中…' : '全部展开' }}
-          </button>
-          <button @click="collapseAll">全部折叠</button>
-        </div>
-        <ul>
+      <!-- 右键树空白处可以收起/展开整棵树 -->
+      <div class="tree" @contextmenu.self="onTreeBlankContextMenu">
+        <ul @contextmenu.self="onTreeBlankContextMenu">
           <li v-for="drive in drives" :key="drive.path">
             <TreeNode
               :node="drive"
@@ -563,6 +577,8 @@ const revealPath = async path => {
             />
           </li>
         </ul>
+        <!-- 节点之外的大片空白也要能右键 -->
+        <div class="tree-blank" @contextmenu.prevent="onTreeBlankContextMenu"></div>
       </div>
 
       <!-- 第三层:文件列表 -->
@@ -820,6 +836,14 @@ button:disabled {
   overflow: auto;
   border-right: 1px solid var(--border);
   flex-shrink: 0;
+  /* 让树的空白区域撑满,右键点空白处能触发收起/展开菜单 */
+  display: flex;
+  flex-direction: column;
+}
+/* 树节点之外剩下的空白,用于接收右键 */
+.tree-blank {
+  flex: 1;
+  min-height: 40px;
 }
 /* 文件列表占满剩余空间,超出滚动 */
 .list {
@@ -883,22 +907,6 @@ button:disabled {
   gap: 6px;
   width: 100%;
   margin-bottom: 6px;
-}
-
-/* ===== 树的工具条 ===== */
-.tree-tools {
-  display: flex;
-  gap: 4px;
-  padding: 6px;
-  border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
-  background: var(--bg);
-  z-index: 1;
-}
-.tree-tools button {
-  font-size: 12px;
-  padding: 2px 6px;
 }
 
 /* ===== 文件列表的三列布局 ===== */
