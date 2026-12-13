@@ -711,8 +711,12 @@ const revealPath = async path => {
 :root {
   /* 浅色(默认) */
   --bg: #ffffff;
-  --bg-hover: #f0f0f0;
-  --bg-selected: #cfe3ff;
+  /* 悬停:极浅的灰,只是"鼠标经过"的提示 */
+  --bg-hover: #f2f2f2;
+  /* 选中:比悬停明显深一档的灰。
+     不用蓝色 —— 蓝色(尤其 #cfe3ff 这类)和系统选中文字的高亮几乎一样,
+     会让人误以为文字被选中了。灰色是桌面软件里最不容易误解的选中色。 */
+  --bg-selected: #dcdcdc;
   --text: #1f1f1f;
   --text-dim: #888;
   --border: #ddd;
@@ -725,6 +729,9 @@ const revealPath = async path => {
   --danger-text: #ffffff;
   /* 树节点的展开三角。比 --text-dim 深一点,浅色背景上要看得清 */
   --arrow: #6b6b6b;
+  /* 强调色:用于需要"变色提示"的地方(如路径栏悬停)。
+     注意这不是背景色,不能和 --bg-selected 混用。 */
+  --accent: #0a6ed1;
   color-scheme: light;
 }
 
@@ -732,8 +739,11 @@ const revealPath = async path => {
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1e1e1e;
+    /* 悬停:比背景亮一点点 */
     --bg-hover: #2d2d2d;
-    --bg-selected: #094771;
+    /* 选中:比悬停再明显深一档的灰。
+       不用 #094771 那种深蓝 —— 那是 VS Code 选中文字的颜色,会让人误解。 */
+    --bg-selected: #3d3d3d;
     --text: #d4d4d4;
     --text-dim: #8a8a8a;
     --border: #3c3c3c;
@@ -745,6 +755,8 @@ const revealPath = async path => {
     --danger-text: #ffffff;
     /* 深色背景上三角要亮一些才看得清 */
     --arrow: #b0b0b0;
+    /* 深色下强调色要亮一些,否则在深底上看不见 */
+    --accent: #4fa3f7;
     color-scheme: dark;
   }
 }
@@ -757,6 +769,19 @@ body {
   color: var(--text);
   font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
   font-size: 14px;
+  /* 整个应用默认不许选中文字。
+     这是桌面软件不是网页:在树里按下鼠标往外拖,浏览器会在容器层产生选区,
+     只在节点上设 user-select: none 挡不住这种跨元素的拖选。
+     需要能选中的地方(输入框、路径)单独开回来,见下面 input/textarea 的规则。 */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 输入框必须能选中,否则没法复制粘贴 */
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* 按钮统一走变量,否则深色下系统默认按钮会是白底黑字 */
@@ -956,7 +981,10 @@ button:disabled {
   user-select: none;
 }
 .path-text:hover {
-  color: var(--bg-selected);
+  /* 悬停时文字变色提示可点。
+     这里不能用 --bg-selected —— 那是背景色,当文字色用会变成灰字看不清。
+     单独用强调色。 */
+  color: var(--accent);
 }
 .path-input {
   flex: 1;

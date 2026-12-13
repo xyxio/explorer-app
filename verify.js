@@ -131,6 +131,10 @@ if (existsSync(treePath)) {
     check('子列表去掉圆点', /\.children\s*\{[\s\S]{0,120}list-style:\s*none/.test(treeSrc))
     // 展开态通过类名控制，而不是切换字符
     check('展开态绑定 expanded 类', /:class="\{ expanded: isExpanded/.test(treeSrc))
+    // 点击/双击节点不能选中文字。
+    // 全局 li 上有 user-select: none，但节点名字是 span 不是 li，管不到
+    check('树节点禁止选中文字', /\.node\s*\{[\s\S]{0,300}user-select:\s*none/.test(treeSrc))
+    check('箭头和名字也禁止选中', /\.node \.arrow,\s*\n\.node > span\s*\{[\s\S]{0,100}user-select:\s*none/.test(treeSrc))
 }
 
 // ===== ⑥ 文件操作：名称校验与重名生成 =====
@@ -232,6 +236,32 @@ const findFreeName = async (dir, name, existing) => {
     const appSrc = readFileSync('src/renderer/src/App.vue', 'utf8')
     const modalSrc = readFileSync('src/renderer/src/Modal.vue', 'utf8')
     const menuSrc = readFileSync('src/renderer/src/ContextMenu.vue', 'utf8')
+
+    // 全局禁止选中文字：容器层也要设，否则在树里按下鼠标往外拖会产生跨元素选区，
+    // 只在节点上设 user-select: none 挡不住这种拖选
+    check('全局禁止选中文字', /html,\s*\nbody\s*\{[\s\S]{0,500}user-select:\s*none/.test(appSrc))
+    // 但输入框必须能选，否则没法复制粘贴
+    check('输入框恢复可选中', /input,\s*\ntextarea\s*\{[\s\S]{0,100}user-select:\s*text/.test(appSrc))
+
+    // 选中色必须是中性灰，不能是蓝色系。
+    // 蓝色（#cfe3ff / #094771 这类）和系统"选中文字"的高亮几乎一样，
+    // 用户会误以为文字被选中了 —— 这个误解实际发生过一次。
+    const selColors = [...appSrc.matchAll(/--bg-selected:\s*(#[0-9a-fA-F]{3,8})/g)].map(m => m[1])
+    check('选中色有定义（浅色+深色各一套）', selColors.length === 2, `找到 ${selColors.length} 个`)
+    const isNeutralGray = hex => {
+        const h = hex.replace('#', '')
+        const r = parseInt(h.slice(0, 2), 16)
+        const g = parseInt(h.slice(2, 4), 16)
+        const b = parseInt(h.slice(4, 6), 16)
+        // RGB 三个通道差值小于 12 就算中性灰（没有明显色调）
+        return Math.max(r, g, b) - Math.min(r, g, b) < 12
+    }
+    for (const c of selColors) {
+        check(`选中色是中性灰: ${c}`, isNeutralGray(c), isNeutralGray(c) ? '' : '偏色，可能被误认成选中文字')
+    }
+    // 强调色和选中色不能混用（之前 .path-text:hover 误用了 --bg-selected 当文字色）
+    check('有独立的 --accent 强调色', /--accent:\s*#/.test(appSrc))
+    check('路径栏悬停用 accent 不是 bg-selected', /\.path-text:hover\s*\{[\s\S]{0,200}var\(--accent\)/.test(appSrc))
 
     // 组件必须被 import 且注册使用
     check('App.vue 引入了 Modal', appSrc.includes("from './Modal.vue'"))
