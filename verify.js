@@ -267,6 +267,68 @@ const findFreeName = async (dir, name, existing) => {
     // 文件变动后必须清树缓存，否则树里显示的还是旧内容
     check('变动后清空树缓存', /refreshAfterChange[\s\S]{0,200}treeOf\.value\s*=\s*\{\}/.test(appSrc))
 
+    // ===== ⑪ 格式化函数（大小、时间） =====
+    console.log('⑪ 格式化函数')
+    // 与 App.vue 里 formatSize / formatTime 同逻辑
+    const formatSize = bytes => {
+        if (bytes === null || bytes === undefined) return '-'
+        if (bytes < 1024) return bytes + ' B'
+        const units = ['KB', 'MB', 'GB', 'TB']
+        let v = bytes / 1024
+        let i = 0
+        while (v >= 1024 && i < units.length - 1) { v /= 1024; i++ }
+        return (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ' + units[i]
+    }
+    check('0 字节 => 0 B', formatSize(0) === '0 B', formatSize(0))
+    check('1023 => 1023 B', formatSize(1023) === '1023 B', formatSize(1023))
+    check('1024 => 1.0 KB', formatSize(1024) === '1.0 KB', formatSize(1024))
+    check('1536 => 1.5 KB', formatSize(1536) === '1.5 KB', formatSize(1536))
+    check('1048576 => 1.0 MB', formatSize(1048576) === '1.0 MB', formatSize(1048576))
+    check('大于10不保留小数 => 15 MB', formatSize(15 * 1048576) === '15 MB', formatSize(15 * 1048576))
+    check('1GB 正确', formatSize(1024 ** 3) === '1.0 GB', formatSize(1024 ** 3))
+    check('1TB 正确', formatSize(1024 ** 4) === '1.0 TB', formatSize(1024 ** 4))
+    check('null => -', formatSize(null) === '-')
+
+    const formatTime = ms => {
+        if (!ms) return '-'
+        const d = new Date(ms)
+        const p = n => String(n).padStart(2, '0')
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+    }
+    const t = formatTime(new Date(2026, 0, 5, 9, 3).getTime())
+    check('时间格式补零 => 2026-01-05 09:03', t === '2026-01-05 09:03', t)
+    check('时间 null => -', formatTime(null) === '-')
+
+    // ===== ⑫ 主进程 read-dir 返回了新字段 =====
+    console.log('⑫ read-dir 字段完整性')
+    check('read-dir 返回 size', /size:\s*st\.size/.test(mainSrc))
+    check('read-dir 返回 mtime', /mtime/.test(mainSrc))
+    check('read-dir 返回 childCount', /childCount/.test(mainSrc))
+    check('有 getMeta 辅助函数', mainSrc.includes('const getMeta'))
+    // 目录不能递归统计大小（会卡死）
+    check('目录不递归算大小', /isDirectory\)\s*\{[\s\S]{0,300}readdir\(fullPath\)/.test(mainSrc))
+
+    // ===== ⑬ 界面新功能 =====
+    console.log('⑬ 界面新功能接线')
+    check('有路径输入框', appSrc.includes('path-input'))
+    check('路径输入支持回车提交', /@keydown\.enter="commitPath"/.test(appSrc))
+    check('路径输入支持 Esc 取消', /@keydown\.esc="cancelEditPath"/.test(appSrc))
+    check('有全部展开按钮', appSrc.includes('expandAll'))
+    check('有全部折叠按钮', appSrc.includes('collapseAll'))
+    // 全展开必须有深度限制，否则在超大目录上会卡死
+    check('全展开有深度限制', appSrc.includes('MAX_EXPAND_DEPTH'))
+    check('列表有大小列', appSrc.includes('col-size'))
+    check('列表有时间列', appSrc.includes('col-time'))
+    // 界面用了 formatSize / formatTime
+    check('界面调用 sizeLabel', appSrc.includes('sizeLabel(item)'))
+    check('界面调用 formatTime', appSrc.includes('formatTime(item.mtime)'))
+
+    // 新加的 CSS 类必须在样式里定义（防止模板用了但没样式）
+    const cssClasses = ['path-bar', 'path-input', 'tree-tools', 'file-list', 'col-size', 'col-time']
+    for (const c of cssClasses) {
+        check(`样式类 .${c} 已定义`, new RegExp(`\\.${c}[\\s,{]`).test(appSrc))
+    }
+
     // ===== 汇总 =====
     console.log('')
     if (failed === 0) {

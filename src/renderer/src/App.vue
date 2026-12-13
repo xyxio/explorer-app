@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue' // ref盒子使Vue可以自动追踪变化
+import { ref, onMounted, nextTick } from 'vue' // ref盒子使Vue可以自动追踪变化
 import TreeNode from './TreeNode.vue' // 目录树节点组件
 import Modal from './Modal.vue' // 通用模态框(替代原生 prompt/confirm,深色下不割裂)
 import ContextMenu from './ContextMenu.vue' // 右键菜单
@@ -81,6 +81,144 @@ const openItem = async item => {
 // 保留选中态
 const selectItem = item => {
   selectedPath.value = item.fullPath
+}
+
+// ===== 显示格式化 =====
+// 字节数转成人看的单位:1536 => '1.5 KB'
+// 用 1024 进制(Windows 资源管理器也这样显示),但单位写 KB/MB 而不是 KiB/MiB,
+// 因为绝大多数用户习惯前者
+const formatSize = bytes => {
+  if (bytes === null || bytes === undefined) return '-'
+  if (bytes < 1024) return bytes + ' B'
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let v = bytes / 1024
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  // 小于 10 保留一位小数(1.5 MB),否则取整(234 MB),避免数字太长挤占空间
+  return (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ' + units[i]
+}
+
+// 时间戳 => '2026-12-13 15:20'
+const formatTime = ms => {
+  if (!ms) return '-'
+  const d = new Date(ms)
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+// 文件夹显示子项数量,文件显示大小
+const sizeLabel = item => {
+  if (item.isDirectory) {
+    return item.childCount === null || item.childCount === undefined
+      ? '-'
+      : `${item.childCount} 项`
+  }
+  return formatSize(item.size)
+}
+
+// ===== 路径输入框 =====
+// 平时显示当前路径;点一下进入编辑态,可以手动输入或粘贴路径
+const pathInput = ref('') // 编辑中的值
+const pathEditing = ref(false) // 是否处于编辑态
+
+// 进入编辑态:把当前路径填进去并选中
+const pathInputEl = ref(null)
+const startEditPath = async () => {
+  pathInput.value = currentPath.value
+  pathEditing.value = true
+  // 等输入框渲染出来再聚焦并全选,方便直接覆盖输入
+  await nextTick()
+  if (pathInputEl.value) {
+    pathInputEl.value.focus()
+    pathInputEl.value.select()
+  }
+}
+
+// 提交:尝试跳到输入的路径,失败就报错并退出编辑态
+const commitPath = async () => {
+  const target = pathInput.value.trim()
+  pathEditing.value = false
+  if (!target || target === currentPath.value) return
+  // 用户可能输入不带盘符的相对路径,或者少打反斜杠,这里不做猜测,
+  // 直接交给 read-dir 判断:能读就跳,不能读就报错
+  const list = await readDirSafe(target)
+  if (list === null) return // readDirSafe 已经写好错误提示
+  currentPath.value = target
+  items.value = list
+  await revealPath(target)
+}
+
+// 取消编辑
+const cancelEditPath = () => {
+  pathEditing.value = false
+  pathInput.value = currentPath.value
+}
+
+// ===== 目录树全展开/全折叠 =====
+const treeBusy = ref(false) // 全展开可能读很多目录,期间禁用按钮
+
+// 全折叠:清空展开集合
+const collapseAll = () => {
+  expandedSet.value = new Set()
+}
+
+// 全展开:从盘符开始逐层读取所有目录
+// 深度限制很关键:C 盘有几万个目录,无限制展开会让界面卡死几十秒
+const MAX_EXPAND_DEPTH = 3
+// 单次全展开最多读这么多个目录,超过就停下(防止误点造成长时间卡顿)
+const MAX_EXPAND_NODES = 400
+// 每批并发读多少个目录。一次全发出去会让主进程排队、界面卡住,
+// 分批后每批之间让出一次事件循环,界面还能响应
+const EXPAND_BATCH = 20
+
+const expandAll = async () => {
+  if (treeBusy.value) return
+  treeBusy.value = true
+  try {
+    const nextSet = new Set(expandedSet.value)
+    // 只展开当前所在的那块盘。展开所有盘(尤其 C 盘)动辄上万个目录,
+    // 用户真正要看的是自己当前在的地方
+    const currentDrive = drives.value.find(d => currentPath.value.startsWith(d.path))
+    let level = currentDrive
+      ? [{ path: currentDrive.path, depth: 0 }]
+      : drives.value.map(d => ({ path: d.path, depth: 0 }))
+    let visited = 0
+    // 广度优先逐层展开
+    while (level.length > 0 && visited < MAX_EXPAND_NODES) {
+      const currentLevel = level
+      level = []
+      // 把这一层切成若干批,逐批处理
+      for (let i = 0; i < currentLevel.length; i += EXPAND_BATCH) {
+        if (visited >= MAX_EXPAND_NODES) break
+        const batch = currentLevel.slice(i, i + EXPAND_BATCH)
+        const results = await Promise.all(
+          batch.map(async node => {
+            if (visited >= MAX_EXPAND_NODES) return []
+            visited++
+            nextSet.add(node.path)
+            if (!treeOf.value[node.path]) await loadChildren(node.path)
+            if (node.depth + 1 >= MAX_EXPAND_DEPTH) return []
+            return childrenOf(node.path).map(c => ({ path: c.path, depth: node.depth + 1 }))
+          })
+        )
+        for (const r of results) level.push(...r)
+        // 让出一次事件循环,让界面能刷新(否则整个展开期间界面完全冻结)
+        await new Promise(r => setTimeout(r, 0))
+        // 每批都更新一次展开集合,用户能看到树在逐批长出来
+        expandedSet.value = new Set(nextSet)
+      }
+    }
+    expandedSet.value = nextSet
+    // 到达上限时提示一下,让用户知道不是卡住了而是主动停下
+    if (visited >= MAX_EXPAND_NODES) {
+      errorMsg.value = `已展开 ${visited} 个目录后停止(防止卡顿)。可以手动继续展开需要的部分。`
+    }
+  } finally {
+    treeBusy.value = false
+  }
 }
 
 // ===== 文件操作 =====
@@ -415,6 +553,13 @@ const revealPath = async path => {
     <div class="body">
       <!-- 第二层:目录树。作用是递归,节点自己渲染自己 -->
       <div class="tree">
+        <!-- 树的全展开/全折叠工具条 -->
+        <div class="tree-tools">
+          <button :disabled="treeBusy" @click="expandAll">
+            {{ treeBusy ? '展开中…' : '全部展开' }}
+          </button>
+          <button @click="collapseAll">全部折叠</button>
+        </div>
         <ul>
           <li v-for="drive in drives" :key="drive.path">
             <TreeNode
@@ -432,17 +577,44 @@ const revealPath = async path => {
 
       <!-- 第三层:文件列表 -->
       <div class="list">
-        <p>当前路径:{{ currentPath }}</p>
-        <button @click="goUp()" :disabled="isRoot()">上一级</button>
-        <button @click="loadDir()">刷新</button>
-        <span v-if="isLoading" class="loading">读取中…</span>
-        <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
-        <span v-if="clipboard.paths.length" class="clip-hint">
-          已{{ clipboard.mode === 'move' ? '剪切' : '复制' }} {{ clipboard.paths.length }} 项,可右键粘贴
-        </span>
+        <!-- 路径栏:平时显示路径,点一下变输入框,回车跳转 -->
+        <div class="path-bar">
+          <span class="path-label">路径</span>
+          <input
+            v-if="pathEditing"
+            v-model="pathInput"
+            class="path-input"
+            type="text"
+            @keydown.enter="commitPath"
+            @keydown.esc="cancelEditPath"
+            @blur="cancelEditPath"
+            ref="pathInputEl"
+            autofocus
+          />
+          <div v-else class="path-text" @click="startEditPath" title="点击编辑路径">
+            {{ currentPath }}
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <button @click="goUp()" :disabled="isRoot()">上一级</button>
+          <button @click="loadDir()">刷新</button>
+          <span v-if="isLoading" class="loading">读取中…</span>
+          <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
+          <span v-if="clipboard.paths.length" class="clip-hint">
+            已{{ clipboard.mode === 'move' ? '剪切' : '复制' }} {{ clipboard.paths.length }} 项,可右键粘贴
+          </span>
+        </div>
+
         <p v-if="!isLoading && items.length === 0">当前文件夹是空的</p>
         <!-- 空白处右键 => 针对当前目录的操作;点空白 => 清空选中 -->
-        <ul @click.self="selectedPath = ''" @contextmenu.self="onBlankContextMenu">
+        <ul class="file-list" @click.self="selectedPath = ''" @contextmenu.self="onBlankContextMenu">
+          <!-- 列头:名称 / 大小 / 修改时间 -->
+          <li v-if="items.length" class="col-head">
+            <span class="col-name">名称</span>
+            <span class="col-size">大小</span>
+            <span class="col-time">修改时间</span>
+          </li>
           <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
           <li
             v-for="item in items"
@@ -452,8 +624,13 @@ const revealPath = async path => {
             @dblclick="openItem(item)"
             @contextmenu="onItemContextMenu($event, item)"
           >
-            <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
-            <span v-else>{{ item.isDirectory ? '📁' : '📄' }}</span> {{ item.name }}
+            <span class="col-name">
+              <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
+              <span v-else class="icon-emoji">{{ item.isDirectory ? '📁' : '📄' }}</span>
+              <span class="name-text">{{ item.name }}</span>
+            </span>
+            <span class="col-size">{{ sizeLabel(item) }}</span>
+            <span class="col-time">{{ formatTime(item.mtime) }}</span>
           </li>
         </ul>
         <!-- 列表区域大片空白也要能右键,所以给 ul 加一个撑满高度的容器 -->
@@ -676,6 +853,128 @@ button:disabled {
 /* 列表本身要占满宽度,只有工具栏保持内容宽度 */
 .list > ul {
   width: 100%;
+}
+
+/* ===== 路径栏 ===== */
+.path-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 6px 0;
+  padding: 4px 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+}
+.path-label {
+  color: var(--text-dim);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.path-text {
+  flex: 1;
+  cursor: text;
+  padding: 2px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.path-text:hover {
+  color: var(--bg-selected);
+}
+.path-input {
+  flex: 1;
+  background: var(--bg);
+  color: var(--text);
+  border: none;
+  outline: none;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+/* ===== 工具栏 ===== */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+/* ===== 树的工具条 ===== */
+.tree-tools {
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  z-index: 1;
+}
+.tree-tools button {
+  font-size: 12px;
+  padding: 2px 6px;
+}
+
+/* ===== 文件列表的三列布局 ===== */
+/* 用 grid 让名称/大小/时间对齐,而不是靠内容自己撑开 */
+.file-list li {
+  display: grid;
+  grid-template-columns: 1fr 90px 130px;
+  gap: 8px;
+  align-items: center;
+}
+.file-list .col-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+/* 名字单独包一层,才能在 flex 里正确省略而不是把图标挤走 */
+.file-list .name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.file-list .col-size {
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+.file-list .col-time {
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* 列头不可点、不参与选中 */
+.file-list li.col-head {
+  color: var(--text-dim);
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: default;
+  padding-bottom: 4px;
+}
+.file-list li.col-head:hover {
+  background: transparent;
+}
+.file-list .col-head .col-size {
+  text-align: right;
+}
+/* 图标和 emoji 统一占位,保证名字左对齐 */
+.file-list .icon-emoji {
+  display: inline-block;
+  width: 16px;
+  text-align: center;
+  margin-right: 2px;
+  font-size: 12px;
 }
 ul {
   margin: 0;

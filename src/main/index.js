@@ -43,11 +43,14 @@ ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动�
         // Promise.all让每一个icon请求同时发出并等待最慢的icon请求完成,最终的Promise<map数组又被外层await解开>
         const isDirectory = entry.isDirectory()
         const fullPath = join(dirPath,entry.name)
+        // 大小/时间/子项数:任何一个读不到都不影响列表显示,所以全部兜底成 null
+        const meta = await getMeta(fullPath, isDirectory)
         return {
             name: entry.name,
             isDirectory,
             fullPath,
-            icon: await getIcon(fullPath,isDirectory)
+            icon: await getIcon(fullPath,isDirectory),
+            ...meta
         }
     }))
     return items.sort((a,b) => {
@@ -56,6 +59,30 @@ ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动�
     })
     // 圆括号包对象的箭头函数,直接返回对象
 })
+
+// 取一个条目的附加信息:
+//   文件 => size 字节数, mtime 修改时间(毫秒时间戳)
+//   目录 => childCount 直接子项数量(不递归,递归会在大目录上卡死)
+// 任何一项读失败都返回 null,让界面显示成 '-',而不是整个目录读不出来
+const getMeta = async (fullPath, isDirectory) => {
+    try {
+        const st = await stat(fullPath)
+        const mtime = st.mtimeMs
+        if (isDirectory) {
+            // 只数直接子项,不进子目录
+            let childCount = null
+            try {
+                childCount = (await readdir(fullPath)).length
+            } catch {
+                // 没权限读子目录(比如 System Volume Information)=> 数量未知
+            }
+            return { size: null, mtime, childCount }
+        }
+        return { size: st.size, mtime, childCount: null }
+    } catch {
+        return { size: null, mtime: null, childCount: null }
+    }
+}
 
 // 注册'上一级 '服务
 ipcMain.handle('parent-path',(e,dirPath) => {
