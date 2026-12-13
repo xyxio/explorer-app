@@ -458,7 +458,8 @@ const findFreeName = async (dir, name, existing) => {
     check('工具栏有排序切换', appSrc.includes('class="sort-switch"'))
     check('工具栏排序按钮可点', /class="sort-btn"[\s\S]{0,120}@click="setSortMode\('name'\)"/.test(appSrc))
     check('排序按钮有选中态', appSrc.includes("active: sortMode === 'name'"))
-    check('自定义排序有操作提示', appSrc.includes('sort-tip') && appSrc.includes('右键某项可上移'))
+    // 工具栏上不挂常驻提示（用户要求去掉）
+    check('工具栏没有排序提示', !appSrc.includes('sort-tip'))
     // 存储要有防御：坏数据不能让页面崩
     check('读自定义顺序有校验', appSrc.includes('Array.isArray(v)'))
     check('读自定义顺序有 try', /loadCustomOrder[\s\S]{0,200}catch/.test(appSrc))

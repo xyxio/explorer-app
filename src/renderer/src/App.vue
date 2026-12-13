@@ -815,10 +815,6 @@ const revealPath = async path => {
               自定义排序
             </button>
           </div>
-          <!-- 自定义排序下,提示一下怎么调顺序 -->
-          <span v-if="sortMode === 'custom'" class="sort-tip">
-            右键某项可上移/下移
-          </span>
           <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
           <span v-if="clipboard.paths.length" class="clip-hint">
             已{{ clipboard.mode === 'move' ? '剪切' : '复制' }} {{ clipboard.paths.length }} 项,可右键粘贴
@@ -1078,12 +1074,6 @@ button:disabled {
   color: var(--accent-text);
   font-weight: 600;
   cursor: default;
-}
-/* 自定义排序下的操作提示 */
-.sort-tip {
-  margin-left: 8px;
-  color: var(--text-dim);
-  font-size: 12px;
 }
 /* 列表下方的空白填充区,让整个列表区域都能右键。
    flex-shrink: 0 很关键:列表很长时 flex 容器会优先压缩这块空白,
