@@ -1,6 +1,8 @@
 <script setup>
 import { ref, onMounted } from 'vue' // ref盒子使Vue可以自动追踪变化
 import TreeNode from './TreeNode.vue' // 目录树节点组件
+import Modal from './Modal.vue' // 通用模态框(替代原生 prompt/confirm,深色下不割裂)
+import ContextMenu from './ContextMenu.vue' // 右键菜单
 
 const items = ref([]) // 文件列表数组(readDir会读取文件夹下所有文件,用.name得到名字后V-for构造列表)
 const currentPath = ref('D:\\DSH') // 当前路径
@@ -79,6 +81,245 @@ const openItem = async item => {
 // 保留选中态
 const selectItem = item => {
   selectedPath.value = item.fullPath
+}
+
+// ===== 文件操作 =====
+// 统一的操作错误翻译:主进程抛的错经 IPC 过来 code 会丢,只能从 message 抠
+const explainOpError = (e, action) => {
+  const code = errorCodeOf(e)
+  if (code === 'EEXIST') return '同名文件或文件夹已存在'
+  if (code === 'EACCES' || code === 'EPERM') return '没有权限执行这个操作'
+  if (code === 'ENOENT') return '文件不存在,可能已被移动或删除'
+  if (code === 'EBUSY') return '文件正被其它程序占用'
+  if (code === 'ENOTEMPTY') return '文件夹不是空的'
+  if (code === 'EINVAL') return String(e?.message || '').replace(/^EINVAL:\s*/, '')
+  return `${action}失败:${e?.message || e}`
+}
+
+// 执行一个文件操作,失败时写进错误条,成功返回 true
+const runOp = async (action, fn) => {
+  try {
+    const r = await fn()
+    errorMsg.value = ''
+    return r === undefined ? true : r
+  } catch (e) {
+    errorMsg.value = explainOpError(e, action)
+    return false
+  }
+}
+
+// ---- 右键菜单状态 ----
+const menuShow = ref(false)
+const menuPos = ref({ x: 0, y: 0 })
+const menuTarget = ref(null) // 右键点中的项,null 表示点的是空白(针对当前目录)
+
+// 当前目录的项(点空白时用)
+const menuItems = ref([])
+
+// 右键点到某一项
+const onItemContextMenu = (e, item) => {
+  e.preventDefault()
+  e.stopPropagation()
+  selectItem(item) // 右键同时选中,符合 Windows 习惯
+  menuTarget.value = item
+  menuPos.value = { x: e.clientX, y: e.clientY }
+  menuItems.value = [
+    { key: 'open', label: item.isDirectory ? '打开' : '用默认程序打开' },
+    { separator: true },
+    { key: 'rename', label: '重命名' },
+    { key: 'copy', label: '复制' },
+    { key: 'cut', label: '剪切' },
+    { separator: true },
+    { key: 'trash', label: '删除(到回收站)', danger: true }
+  ]
+  menuShow.value = true
+}
+
+// 右键点到空白处 => 针对当前目录的操作
+const onBlankContextMenu = (e) => {
+  e.preventDefault()
+  menuTarget.value = null
+  menuPos.value = { x: e.clientX, y: e.clientY }
+  menuItems.value = [
+    { key: 'new-folder', label: '新建文件夹' },
+    { key: 'new-file', label: '新建文件' },
+    { separator: true },
+    { key: 'paste', label: '粘贴', disabled: clipboard.value.paths.length === 0 },
+    { separator: true },
+    { key: 'refresh', label: '刷新' }
+  ]
+  menuShow.value = true
+}
+
+const onMenuSelect = (key) => {
+  const item = menuTarget.value
+  menuShow.value = false
+  switch (key) {
+    case 'open': return item.isDirectory ? loadDir(item.fullPath) : openItem(item)
+    case 'rename': return askRename(item)
+    case 'copy': return setClipboard([item.fullPath], 'copy')
+    case 'cut': return setClipboard([item.fullPath], 'move')
+    case 'trash': return askTrash([item.fullPath], item.name)
+    case 'new-folder': return askCreate('folder')
+    case 'new-file': return askCreate('file')
+    case 'paste': return doPaste()
+    case 'refresh': return loadDir()
+  }
+}
+
+// ---- 应用内剪贴板 ----
+// 用应用内剪贴板而不是系统剪贴板:简单可靠,先把流程跑通。
+// 代价是不能和系统资源管理器互相复制粘贴,以后可以再扩。
+const clipboard = ref({ paths: [], mode: 'copy' }) // mode: 'copy' | 'move'
+
+const setClipboard = (paths, mode) => {
+  clipboard.value = { paths: [...paths], mode }
+  errorMsg.value = ''
+}
+
+// ---- 模态框状态 ----
+// 一个模态框组件复用三种用途:输入名字、确认删除、选择冲突处理
+const modal = ref({
+  show: false,
+  kind: '', // 'input' | 'confirm' | 'conflict'
+  title: '',
+  message: '',
+  defaultValue: null,
+  confirmText: '确定',
+  danger: false,
+  // 回调:输入框返回用户填的值,确认框返回 true
+  onConfirm: null
+})
+
+const closeModal = () => {
+  modal.value = { ...modal.value, show: false }
+}
+
+const modalConfirm = (value) => {
+  const cb = modal.value.onConfirm
+  closeModal()
+  if (cb) cb(value)
+}
+
+// 新建文件夹/文件
+const askCreate = kind => {
+  const isFolder = kind === 'folder'
+  modal.value = {
+    show: true,
+    kind: 'input',
+    title: isFolder ? '新建文件夹' : '新建文件',
+    message: `位置:${currentPath.value}`,
+    defaultValue: isFolder ? '新建文件夹' : '新建文件.txt',
+    confirmText: '创建',
+    danger: false,
+    onConfirm: async name => {
+      if (!name || !name.trim()) return
+      const ok = await runOp('创建', () =>
+        isFolder
+          ? window.api.mkdir(currentPath.value, name)
+          : window.api.createFile(currentPath.value, name)
+      )
+      if (ok) await refreshAfterChange()
+    }
+  }
+}
+
+// 重命名
+const askRename = item => {
+  modal.value = {
+    show: true,
+    kind: 'input',
+    title: '重命名',
+    message: item.name,
+    defaultValue: item.name,
+    confirmText: '重命名',
+    danger: false,
+    onConfirm: async newName => {
+      if (!newName || !newName.trim() || newName === item.name) return
+      const ok = await runOp('重命名', () => window.api.rename(item.fullPath, newName))
+      if (ok) await refreshAfterChange()
+    }
+  }
+}
+
+// 删除到回收站
+const askTrash = (paths, displayName) => {
+  modal.value = {
+    show: true,
+    kind: 'confirm',
+    title: '删除到回收站',
+    message: `将删除「${displayName}」。\n删除后会进回收站,可以从回收站还原。`,
+    defaultValue: null,
+    confirmText: '删除',
+    danger: true,
+    onConfirm: async () => {
+      let allOk = true
+      for (const p of paths) {
+        const ok = await runOp('删除', () => window.api.trash(p))
+        if (!ok) allOk = false
+      }
+      if (allOk) await refreshAfterChange()
+    }
+  }
+}
+
+// 粘贴
+const doPaste = async () => {
+  const { paths, mode } = clipboard.value
+  if (paths.length === 0) return
+
+  // 先检查目标目录里有没有同名项,有就弹冲突对话框
+  const names = paths.map(p => p.split(/[\\/]/).pop())
+  let hasConflict = false
+  for (const n of names) {
+    const exists = await window.api.pathExists(currentPath.value + '\\' + n)
+    if (exists) { hasConflict = true; break }
+  }
+
+  if (!hasConflict) {
+    await doTransfer(paths, mode, 'skip')
+    return
+  }
+
+  // 冲突对话框:三种选择,没有默认,必须明确选一个
+  modal.value = {
+    show: true,
+    kind: 'conflict',
+    title: '目标位置已有同名文件',
+    message: `要粘贴的 ${paths.length} 个项目中有重名的。\n请选择处理方式:`,
+    defaultValue: null,
+    confirmText: '',
+    danger: false,
+    onConfirm: null
+  }
+}
+
+// 冲突时用户选了某种策略
+const onConflictChoice = async choice => {
+  closeModal()
+  await doTransfer(clipboard.value.paths, clipboard.value.mode, choice)
+}
+
+const doTransfer = async (paths, mode, onConflict) => {
+  const r = await runOp(mode === 'move' ? '移动' : '复制', () =>
+    window.api.transfer(paths, currentPath.value, mode, onConflict)
+  )
+  if (!r) return
+  // 移动成功后清空剪贴板,避免重复移动
+  if (mode === 'move') clipboard.value = { paths: [], mode: 'copy' }
+
+  const parts = []
+  if (r.done?.length) parts.push(`${mode === 'move' ? '移动' : '复制'} ${r.done.length} 项`)
+  if (r.renamed?.length) parts.push(`重命名 ${r.renamed.length} 项`)
+  if (r.skipped?.length) parts.push(`跳过 ${r.skipped.length} 项`)
+  if (parts.length) errorMsg.value = parts.join(',')
+  await refreshAfterChange()
+}
+
+// 文件变动后刷新列表和树(树里缓存了子项,必须清掉对应缓存)
+const refreshAfterChange = async () => {
+  treeOf.value = {} // 树缓存全部失效,下次展开重新读
+  await loadDir()
 }
 
 // ===== 目录树逻辑 =====
@@ -195,9 +436,13 @@ const revealPath = async path => {
         <button @click="goUp()" :disabled="isRoot()">上一级</button>
         <button @click="loadDir()">刷新</button>
         <span v-if="isLoading" class="loading">读取中…</span>
-        <p v-else-if="items.length === 0">当前文件夹是空的</p>
-        <!-- @click.self点击自己身上的非冒泡触发 =>就是点空白后改变已选择路径为空进行清空  -->
-        <ul @click.self="selectedPath = ''">
+        <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
+        <span v-if="clipboard.paths.length" class="clip-hint">
+          已{{ clipboard.mode === 'move' ? '剪切' : '复制' }} {{ clipboard.paths.length }} 项,可右键粘贴
+        </span>
+        <p v-if="!isLoading && items.length === 0">当前文件夹是空的</p>
+        <!-- 空白处右键 => 针对当前目录的操作;点空白 => 清空选中 -->
+        <ul @click.self="selectedPath = ''" @contextmenu.self="onBlankContextMenu">
           <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
           <li
             v-for="item in items"
@@ -205,13 +450,48 @@ const revealPath = async path => {
             :class="{ selected: selectedPath === item.fullPath }"
             @click="selectItem(item)"
             @dblclick="openItem(item)"
+            @contextmenu="onItemContextMenu($event, item)"
           >
             <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
             <span v-else>{{ item.isDirectory ? '📁' : '📄' }}</span> {{ item.name }}
           </li>
         </ul>
+        <!-- 列表区域大片空白也要能右键,所以给 ul 加一个撑满高度的容器 -->
+        <div class="blank-filler" @contextmenu.prevent="onBlankContextMenu"></div>
       </div>
     </div>
+
+    <!-- 右键菜单:fixed 定位,不会被 overflow 裁掉 -->
+    <ContextMenu
+      :show="menuShow"
+      :x="menuPos.x"
+      :y="menuPos.y"
+      :items="menuItems"
+      @select="onMenuSelect"
+      @close="menuShow = false"
+    />
+
+    <!-- 通用模态框:输入名字 / 确认删除 / 选择冲突处理 -->
+    <Modal
+      :show="modal.show"
+      :title="modal.title"
+      :message="modal.message"
+      :default-value="modal.defaultValue"
+      :confirm-text="modal.confirmText"
+      :danger="modal.danger"
+      @confirm="modalConfirm"
+      @cancel="closeModal"
+    >
+      <!-- 冲突处理:插在模态框底部,三个选择 -->
+      <template v-if="modal.kind === 'conflict'">
+        <div class="conflict-choices">
+          <button @click="onConflictChoice('rename')">全部自动重命名(安全)</button>
+          <button @click="onConflictChoice('skip')">全部跳过</button>
+          <button class="danger" @click="onConflictChoice('overwrite')">全部覆盖(会丢数据)</button>
+          <button @click="closeModal">取消</button>
+        </div>
+      </template>
+    </Modal>
   </div>
 </template>
 
@@ -233,6 +513,8 @@ const revealPath = async path => {
   --err-bg: #fde8e8;
   --err-text: #a11;
   --err-border: #f5b5b5;
+  /* 危险操作(删除/覆盖)的前景色,红底白字 */
+  --danger-text: #ffffff;
   color-scheme: light;
 }
 
@@ -250,6 +532,7 @@ const revealPath = async path => {
     --err-bg: #3a1d1d;
     --err-text: #f48771;
     --err-border: #5a2a2a;
+    --danger-text: #ffffff;
     color-scheme: dark;
   }
 }
@@ -324,6 +607,34 @@ button:disabled {
   color: var(--text-dim);
   font-size: 13px;
 }
+/* 剪贴板提示 */
+.clip-hint {
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+/* 列表下方的空白填充区,让整个列表区域都能右键 */
+.blank-filler {
+  flex: 1;
+  width: 100%;
+  min-height: 80px;
+}
+/* 冲突处理按钮组 */
+.conflict-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.conflict-choices button {
+  text-align: left;
+  padding: 6px 10px;
+}
+.conflict-choices .danger {
+  background: #c42b1c;
+  border-color: #c42b1c;
+  color: var(--danger-text);
+}
 /* 布局:盘符条在最上面,下面是左右两栏 */
 .app {
   display: flex;
@@ -357,6 +668,14 @@ button:disabled {
   flex: 1;
   overflow: auto;
   padding: 0 8px;
+  display: flex;
+  flex-direction: column;
+  /* 不让子元素被拉伸成整行宽(否则按钮会横贯整个窗口) */
+  align-items: flex-start;
+}
+/* 列表本身要占满宽度,只有工具栏保持内容宽度 */
+.list > ul {
+  width: 100%;
 }
 ul {
   margin: 0;

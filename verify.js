@@ -215,6 +215,58 @@ const findFreeName = async (dir, name, existing) => {
     // 必须有名称校验函数
     check('有名称校验 assertValidName', mainSrc.includes('assertValidName'))
 
+    // ===== ⑨ 界面组件完整性 =====
+    console.log('⑨ 界面组件完整性')
+    const appSrc = readFileSync('src/renderer/src/App.vue', 'utf8')
+    const modalSrc = readFileSync('src/renderer/src/Modal.vue', 'utf8')
+    const menuSrc = readFileSync('src/renderer/src/ContextMenu.vue', 'utf8')
+
+    // 组件必须被 import 且注册使用
+    check('App.vue 引入了 Modal', appSrc.includes("from './Modal.vue'"))
+    check('App.vue 引入了 ContextMenu', appSrc.includes("from './ContextMenu.vue'"))
+    check('App.vue 模板里用了 Modal', /<Modal[\s>]/.test(appSrc))
+    check('App.vue 模板里用了 ContextMenu', /<ContextMenu[\s>]/.test(appSrc))
+
+    // Modal 必须有插槽，否则冲突处理的按钮放不进去
+    check('Modal 定义了默认插槽', modalSrc.includes('<slot'))
+
+    // 三个新组件都不应该出现硬编码颜色（主题靠变量）
+    for (const [name, src] of [['Modal.vue', modalSrc], ['ContextMenu.vue', menuSrc]]) {
+        // 允许 rgba() 半透明遮罩，但禁止 #rrggbb 硬编码
+        const hard = [...src.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map(m => m[0])
+        // 危险操作的红色是刻意保留的品牌色，允许 c42b1c / e5534b
+        const allowed = new Set(['#c42b1c', '#e5534b'])
+        const bad = hard.filter(h => !allowed.has(h.toLowerCase()))
+        check(`${name} 无意外硬编码颜色`, bad.length === 0, bad.length ? '发现:' + bad.join(',') : '')
+    }
+
+    // 右键菜单必须防止超出窗口
+    check('ContextMenu 有边界调整逻辑', menuSrc.includes('window.innerWidth') && menuSrc.includes('window.innerHeight'))
+    // 菜单要能点外面关闭
+    check('ContextMenu 支持点外部关闭', menuSrc.includes('mousedown'))
+
+    // ===== ⑩ 文件操作界面接线 =====
+    console.log('⑩ 文件操作界面接线')
+    // 右键菜单的每个 key 都要有处理分支
+    const menuKeys = [...appSrc.matchAll(/\{ key: '([a-z-]+)'/g)].map(m => m[1])
+    const uniqKeys = [...new Set(menuKeys)]
+    const missingHandlers = uniqKeys.filter(k => !appSrc.includes(`case '${k}'`))
+    check('右键菜单每个项都有处理分支', missingHandlers.length === 0,
+        missingHandlers.length ? '缺:' + missingHandlers.join(',') : `共 ${uniqKeys.length} 项`)
+
+    // 界面调用的 api 方法必须在 preload 里存在
+    const apiCalls = [...new Set([...appSrc.matchAll(/window\.api\.([a-zA-Z]+)\(/g)].map(m => m[1]))]
+    const preloadApiNames = new Set([...preloadSrc.matchAll(/^\s*([a-zA-Z]+):/gm)].map(m => m[1]))
+    const missingApi = apiCalls.filter(a => !preloadApiNames.has(a))
+    check('界面调用的 api 都在 preload 里暴露', missingApi.length === 0,
+        missingApi.length ? '缺:' + missingApi.join(',') : `共 ${apiCalls.length} 个`)
+
+    // 删除必须走确认框（不能点了就删）
+    check('删除前有确认框', /askTrash[\s\S]{0,400}title:\s*'删除到回收站'/.test(appSrc))
+
+    // 文件变动后必须清树缓存，否则树里显示的还是旧内容
+    check('变动后清空树缓存', /refreshAfterChange[\s\S]{0,200}treeOf\.value\s*=\s*\{\}/.test(appSrc))
+
     // ===== 汇总 =====
     console.log('')
     if (failed === 0) {
