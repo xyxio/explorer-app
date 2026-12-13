@@ -1,5 +1,15 @@
-import {app,BrowserWindow} from 'electron'
+import {app,BrowserWindow,ipcMain} from 'electron'
 import {join} from 'node:path'
+import { readdir } from 'node:fs/promises'
+
+
+ipcMain.handle('read-dir',async (event,dirPath) =>{
+    const entries = await readdir(dirPath,{withFileTypes:true})
+    return entries.map((entry) => ({
+        name: entry.name,
+        isDirectory: entry.isDirectory()
+    }))
+})
 
 const createWindow = () => {
     const win = new BrowserWindow({
