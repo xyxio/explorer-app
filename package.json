@@ -1,0 +1,20 @@
+{
+    "name": "explorer-app",
+    "version": "0.1.0",
+    "description": "个人资源管理器",
+    "main": "out/main/index.js",
+    "scripts": {
+        "dev": "electron-vite dev",
+        "build": "electron-vite build"
+    },
+    "author": "xyx15x",
+    "license": "MIT",
+    "devDependencies": {
+        "@vitejs/plugin-vue": "^6.0.11",
+        "electron": "^45.3.4",
+        "electron-vite": "^6.0.0"
+    },
+    "dependencies": {
+        "vue": "^3.5.45"
+    }
+}
