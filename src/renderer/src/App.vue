@@ -7,6 +7,40 @@ const currentPath = ref('D:\\DSH') // 当前路径
 const selectedPath = ref('') // 用于表示选中态
 const isRoot = () => currentPath.value.endsWith(':\\')
 
+// ===== 错误与加载状态 =====
+const errorMsg = ref('') // 当前要显示的红色错误条,空字符串表示没有错误
+const isLoading = ref(false) // 是否正在读目录
+
+// 把各种异常翻译成人能看懂的一句话
+// 注意:Error 对象经 IPC 传回渲染进程后,自定义的 code 字段会丢失,
+// 只剩 message 里的 'EPERM: ...' 这种前缀,所以错误码要从 message 里抠
+const errorCodeOf = e => {
+  if (e?.code) return e.code // 本地抛的错(没有过 IPC)直接有 code
+  const m = String(e?.message || '')
+  const hit = m.match(/\b(EACCES|EPERM|ENOENT|EBUSY|ENOTDIR|EISDIR|EINVAL|UNKNOWN)\b/)
+  return hit ? hit[1] : ''
+}
+
+const explainError = (e, path) => {
+  const code = errorCodeOf(e)
+  if (code === 'EACCES' || code === 'EPERM') return `没有权限访问:${path}`
+  if (code === 'ENOENT') return `路径不存在(可能已被删除或移动):${path}`
+  if (code === 'EBUSY') return `目录被占用,暂时无法读取:${path}`
+  if (code === 'ENOTDIR') return `这不是一个文件夹:${path}`
+  if (code === 'EISDIR') return `这是一个文件夹,不是文件:${path}`
+  return `读取失败:${path}(${e?.message || e})`
+}
+
+// 统一的"带错误处理的读目录",失败时返回 null 并设置错误条
+const readDirSafe = async path => {
+  try {
+    return await window.api.readDir(path)
+  } catch (e) {
+    errorMsg.value = explainError(e, path)
+    return null
+  }
+}
+
 // ===== 目录树相关状态 =====
 const drives = ref([]) // 本机所有盘符(树的最顶层),来自主进程 list-drives
 const treeOf = ref({}) // 已展开节点的子项,键是目录完整路径。没展开的路径这里就没有记录
@@ -15,8 +49,15 @@ const expandedSet = ref(new Set()) // 记录哪些节点是展开的,用 Set 判
 // 加载目录(target指的是完整路径)
 const loadDir = async target => {
   if (target) currentPath.value = target // 如果用户点击了新路径(target),将'当前路径'的值更新为新路径(target)
-  items.value = await window.api.readDir(currentPath.value) //用当前路径下所有文件来刷新文件列表
-  await revealPath(currentPath.value) // 让左边的树跟着展开到当前路径,两边始终对齐
+  errorMsg.value = '' // 每次主动切换目录先清掉上一条错误
+  isLoading.value = true
+  try {
+    const list = await readDirSafe(currentPath.value)
+    items.value = list || [] // 读失败就清空列表,而不是留着上一个目录的内容骗人
+    if (list) await revealPath(currentPath.value) // 读成功了才同步树;失败了树保持原样
+  } finally {
+    isLoading.value = false
+  }
 }
 
 // 返回上一级
@@ -31,7 +72,7 @@ const openItem = async item => {
     loadDir(item.fullPath) // 如果 点击文件夹 就 加载目录(用文件夹完整路径)
   else {
     const err = await window.api.openFile(item.fullPath) // 调用打开的同时接收可能返回的错误信息
-    if (err) alert('打开失败' + err) // 如果能接收到错误信息就报错
+    if (err) errorMsg.value = `打开失败:${item.name}(${err})` // 如果能接收到错误信息就报错
   }
 }
 
@@ -52,8 +93,9 @@ const childrenOf = path => treeOf.value[path] || []
 // 注意:readDir 返回的字段叫 fullPath,而树节点统一用 path(盘符也是 path),
 // 所以在这里做一次归一化,后面的树代码只认 path
 const loadChildren = async path => {
-  const list = await window.api.readDir(path)
-  treeOf.value[path] = list
+  const list = await readDirSafe(path)
+  // 读不到(没权限/不存在)就当作没有子项,树照样能继续点,不抛错把整棵树带崩
+  treeOf.value[path] = (list || [])
     .filter(item => item.isDirectory)
     .map(item => ({ name: item.name, path: item.fullPath }))
 }
@@ -80,7 +122,11 @@ const openNode = node => {
 
 // 初始化:先拿盘符,再加载默认路径(loadDir 内部会顺带把树展开到该路径)
 onMounted(async () => {
-  drives.value = await window.api.listDrives()
+  try {
+    drives.value = await window.api.listDrives()
+  } catch (e) {
+    errorMsg.value = '枚举盘符失败:' + (e?.message || e)
+  }
   loadDir()
 })
 
@@ -106,6 +152,12 @@ const revealPath = async path => {
 
 <template>
   <div class="app">
+    <!-- 错误条:有任何错误就横在最上面,带一个关闭按钮 -->
+    <div v-if="errorMsg" class="error-bar">
+      <span>⚠ {{ errorMsg }}</span>
+      <button class="close" @click="errorMsg = ''">×</button>
+    </div>
+
     <!-- 第一层:盘符按钮条 -->
     <div class="drives">
       <button
@@ -142,7 +194,8 @@ const revealPath = async path => {
         <p>当前路径:{{ currentPath }}</p>
         <button @click="goUp()" :disabled="isRoot()">上一级</button>
         <button @click="loadDir()">刷新</button>
-        <p v-if="items.length === 0">当前文件夹是空的</p>
+        <span v-if="isLoading" class="loading">读取中…</span>
+        <p v-else-if="items.length === 0">当前文件夹是空的</p>
         <!-- @click.self点击自己身上的非冒泡触发 =>就是点空白后改变已选择路径为空进行清空  -->
         <ul @click.self="selectedPath = ''">
           <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
@@ -163,6 +216,31 @@ const revealPath = async path => {
 </template>
 
 <style scoped>
+/* 错误条:红色背景,横在最上面,不挡住内容 */
+.error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: #fde8e8;
+  color: #a11;
+  border-bottom: 1px solid #f5b5b5;
+  font-size: 13px;
+}
+.error-bar .close {
+  border: none;
+  background: transparent;
+  color: #a11;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+/* 读取中的提示,灰色小字 */
+.loading {
+  color: #888;
+  font-size: 13px;
+}
 /* 布局:盘符条在最上面,下面是左右两栏 */
 .app {
   display: flex;

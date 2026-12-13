@@ -30,6 +30,8 @@ const getIcon = (filePath, isDirectory) => {
 
 // 注册服务(让函数绑定一个给别的进程调用的名字, 服务名,函数)
 // 读取文件夹(包含图标的获取)
+// 出错时不吞错:让 rejected Promise 原样传到渲染进程,由界面决定怎么显示。
+// 界面需要的是"读失败了"和"为什么",主进程不替它做决定。
 ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动给的事件对象参数,dirPath在调用时自己传入
     const entries = await readdir(dirPath,{withFileTypes:true}) // with带上,FileTypes表示文件类型
     const items = await Promise.all(entries.map(async (entry) => {
