@@ -30,7 +30,7 @@ const openItem = async item => {
 
 // 保留选中态
 const selectItem = item => {
-    selectedPath.value = item.fullPath
+  selectedPath.value = item.fullPath
 }
 
 // 初始化读取(没传路径时不更新当前路径,使用默认当前路径)
@@ -45,12 +45,16 @@ onMounted(() => loadDir())
     <p v-if="items.length === 0">当前文件夹是空的</p>
     <!-- @click.self点击自己身上的非冒泡触发 =>就是点空白后改变已选择路径为空进行清空  -->
     <ul @click.self="selectedPath = ''">
-        <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
-      <li v-for="item in items" :key="item.fullPath" 
-      :class="{selected: selectedPath === item.fullPath}"
-      @click="selectItem(item)"
-      @dblclick="openItem(item)">
-        {{ item.isDirectory ? '📁' : '📄' }} {{ item.name }}
+      <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
+      <li
+        v-for="item in items"
+        :key="item.fullPath"
+        :class="{ selected: selectedPath === item.fullPath }"
+        @click="selectItem(item)"
+        @dblclick="openItem(item)"
+      >
+        <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
+        <span v-else>{{ item.isDirectory ? '📁' : '📄' }}</span> {{ item.name }}
       </li>
     </ul>
   </div>
@@ -67,14 +71,17 @@ li {
   user-select: none;
   padding: 4px 8px;
 }
-li:hover {
-    background:#f0f0f0 ;
+li .icon {
+    vertical-align: middle;
+    margin-right: 2px;
 }
+li:hover {
+  background: #f0f0f0;
+}   
 li.selected {
-    background: #cfe3ff;
-
+  background: #cfe3ff;
 }
 li.selected:hover {
-    background: #cfe3ff;
+  background: #cfe3ff;
 }
 </style>

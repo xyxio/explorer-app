@@ -4,26 +4,53 @@
 // shell 操作系统的命令行外壳
 import {app,BrowserWindow,ipcMain,shell} from 'electron'
 // node: 前缀表示这是node内置模块,不用去node_modules里找
-import {join, dirname} from 'node:path' // join用于路径拼接,dirname具体到路径而不是文件名(即取上一级)
+// join用于路径拼接
+// dirname具体到路径而不是文件名(即取上一级)
+// extname 全称extraname,
+import {join, dirname,extname} from 'node:path' 
 import { readdir } from 'node:fs/promises' // 异步读目录,调用后返回的是promise,能被await
+
+const iconCache = new Map()
+
+// 获取图标,优先读缓存,没有用ele的原生方法,
+const getIcon = (filePath, isDirectory) => {
+    // 文件夹图标不用系统读取,直接用兜底的emoij
+    if (isDirectory) return Promise.resolve('')
+    // 生成缓存键,双下划线表示这是特别的, 有拓展名用拓展名,否则用file兜底
+    const key = extname(filePath).toLowerCase()  || '__file__'
+    if (iconCache.has(key)) return iconCache.get(key) // 缓存命中
+    const promise = app.getFileIcon(filePath,{size:'small'}) // 先是成功的Promise<NativeImage>或失败的Promise<NativeImage>
+        .then(img => img.toDataURL()) // DataURL是Base64字符串,返回一个Promise.resolve(Base64串)
+        .catch(() => '') // 失败时返回空字符串,Promise.resolve('')
+    iconCache.set(key,promise) 
+    return promise
+}
+
 
 
 // 注册服务(让函数绑定一个给别的进程调用的名字, 服务名,函数)
+// 读取文件夹(包含图标的获取)
 ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动给的事件对象参数,dirPath在调用时自己传入
     const entries = await readdir(dirPath,{withFileTypes:true}) // with带上,FileTypes表示文件类型
-    // 圆括号包对象的箭头函数,直接返回对象
-    // map将数组这种可迭代对象拆一层,首个参数为下层单位,然后map函数会把fn的return作为自己的return
-    return entries.map((entry) => ({
-        name: entry.name,
-        isDirectory: entry.isDirectory(),
-        fullPath: join(dirPath,entry.name),
-    })).sort((a,b) => {
-        if (a.isDirectory !== b.isDirectory) return a .isDirectory ? -1 : 1 // 类型不同时,-1则a在前,1则a在后,文件夹在前
+    const items = await Promise.all(entries.map(async (entry) => {
+        // Promise.all让每一个icon请求同时发出并等待最慢的icon请求完成,最终的Promise<map数组又被外层await解开>
+        const isDirectory = entry.isDirectory()
+        const fullPath = join(dirPath,entry.name)
+        return {
+            name: entry.name,
+            isDirectory,
+            fullPath,
+            icon: await getIcon(fullPath,isDirectory)
+        }
+    }))
+    return items.sort((a,b) => {
+        if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1: 1
         return a.name.localeCompare(b.name,'zh-CN')
     })
+    // 圆括号包对象的箭头函数,直接返回对象
 })
 
-// 注册'上一级'服务
+// 注册'上一级 '服务
 ipcMain.handle('parent-path',(e,dirPath) => {
     return dirname(dirPath)
 })
