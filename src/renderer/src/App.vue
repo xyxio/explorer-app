@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, nextTick } from 'vue' // ref盒子使Vue可以自动追踪变化
+import { ref, computed, onMounted, nextTick } from 'vue' // ref盒子使Vue可以自动追踪变化
 import TreeNode from './TreeNode.vue' // 目录树节点组件
 import Modal from './Modal.vue' // 通用模态框(替代原生 prompt/confirm,深色下不割裂)
 import ContextMenu from './ContextMenu.vue' // 右键菜单
@@ -62,7 +62,9 @@ const loadDir = async target => {
   }
 }
 
-// 返回上一级
+// 返回上一级。
+// 界面上的"上一级"按钮已经去掉了(树里点父节点就能上去),这个函数保留着,
+// 方便以后加键盘快捷键(比如 Backspace 或 Alt+↑)时直接复用。
 const goUp = async () => {
   currentPath.value = await window.api.getParentPath(currentPath.value) // 将'当前路径'的值更新为返回上一级后的路径
   await loadDir() // 重新读列表 + 同步树
@@ -117,6 +119,85 @@ const sizeLabel = item => {
       : `${item.childCount} 项`
   }
   return formatSize(item.size)
+}
+
+// ===== 可拖拽的列宽 =====
+// 名称列用 1fr 自适应剩余空间,大小/时间列用固定像素。
+// 拖动"大小"和"修改时间"之间的边界时,这两列此消彼长、总宽不变 ——
+// 这样拖列宽不会把名称列挤窄,和 Windows 资源管理器的行为一致。
+const COL_MIN = { size: 60, time: 80 }
+const COL_DEFAULT = { size: 90, time: 130 }
+const COL_STORAGE_KEY = 'explorer.columnWidths'
+
+// 从 localStorage 读上次的列宽。读不到或数据坏了就退回默认值
+const loadColumnWidths = () => {
+  try {
+    const raw = localStorage.getItem(COL_STORAGE_KEY)
+    if (!raw) return { ...COL_DEFAULT }
+    const saved = JSON.parse(raw)
+    const out = { ...COL_DEFAULT }
+    for (const k of Object.keys(COL_DEFAULT)) {
+      const v = Number(saved[k])
+      // 必须校验:存进去的值可能被手改坏,或者旧版本格式不同
+      if (Number.isFinite(v) && v >= COL_MIN[k]) out[k] = v
+    }
+    return out
+  } catch {
+    return { ...COL_DEFAULT }
+  }
+}
+
+const columnWidths = ref(loadColumnWidths())
+
+// 计算给 ul 的 grid-template-columns。名称列 1fr 吃掉剩余宽度
+const columnStyle = computed(() => ({
+  gridTemplateColumns: `1fr ${columnWidths.value.size}px ${columnWidths.value.time}px`
+}))
+
+// 正在拖的是哪条边界(null 表示没在拖)
+// 目前只有一条边界:大小列和修改时间列之间
+const dragColumn = ref(null)
+
+const saveColumnWidths = () => {
+  try {
+    localStorage.setItem(COL_STORAGE_KEY, JSON.stringify(columnWidths.value))
+  } catch {
+    // 存不了就算了,不影响使用
+  }
+}
+
+// 开始拖动"大小 | 修改时间"之间的边界。
+// 用 pointer 事件而不是 mouse 事件:pointer 一套代码同时支持鼠标/触摸/手写笔
+const startResize = e => {
+  dragColumn.value = 'size-time'
+  const startX = e.clientX
+  const startSize = columnWidths.value.size
+  const startTime = columnWidths.value.time
+  const total = startSize + startTime
+  // 拖动时给 body 加个类,让光标保持成 col-resize(鼠标移出手柄也不会变)
+  document.body.classList.add('col-resizing')
+
+  const onMove = ev => {
+    const delta = ev.clientX - startX
+    // 先按拖动量算出想要的大小列宽度,再夹到合法区间
+    // 上限是 total - COL_MIN.time,保证时间列不会被挤没
+    const nextSize = Math.min(
+      Math.max(startSize + delta, COL_MIN.size),
+      total - COL_MIN.time
+    )
+    // 时间列吃掉剩下的部分 => 两列总宽恒定,名称列宽度不受影响
+    columnWidths.value = { size: nextSize, time: total - nextSize }
+  }
+  const onUp = () => {
+    dragColumn.value = null
+    document.body.classList.remove('col-resizing')
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    saveColumnWidths()
+  }
+  // 监听挂在 window 上:鼠标拖得比手柄快也不会丢事件
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
 }
 
 // ===== 路径输入框 =====
@@ -628,8 +709,6 @@ const revealPath = async path => {
         </div>
 
         <div class="toolbar">
-          <button @click="goUp()" :disabled="isRoot()">上一级</button>
-          <button @click="loadDir()">刷新</button>
           <span v-if="isLoading" class="loading">读取中…</span>
           <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
           <span v-if="clipboard.paths.length" class="clip-hint">
@@ -639,11 +718,26 @@ const revealPath = async path => {
 
         <p v-if="!isLoading && items.length === 0">当前文件夹是空的</p>
         <!-- 空白处右键 => 针对当前目录的操作;点空白 => 清空选中 -->
-        <ul class="file-list" @click.self="selectedPath = ''" @contextmenu.self="onBlankContextMenu">
-          <!-- 列头:名称 / 大小 / 修改时间 -->
+        <!-- 列宽由 columnStyle 动态给出,拖动列头之间的手柄即可调整 -->
+        <ul
+          class="file-list"
+          :style="columnStyle"
+          @click.self="selectedPath = ''"
+          @contextmenu.self="onBlankContextMenu"
+        >
+          <!-- 列头:名称 / 大小 / 修改时间。
+               名称列是 1fr 自适应,没有手柄;
+               大小列和时间列之间有一条边界可以拖,两列此消彼长、总宽不变 -->
           <li v-if="items.length" class="col-head">
             <span class="col-name">名称</span>
-            <span class="col-size">大小</span>
+            <span class="col-size">
+              大小
+              <span
+                class="col-resizer"
+                :class="{ dragging: dragColumn === 'size-time' }"
+                @pointerdown.prevent="startResize"
+              ></span>
+            </span>
             <span class="col-time">修改时间</span>
           </li>
           <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
@@ -1006,7 +1100,9 @@ button:disabled {
 }
 
 /* ===== 文件列表的三列布局 ===== */
-/* 用 grid 让名称/大小/时间对齐,而不是靠内容自己撑开 */
+/* 用 grid 让名称/大小/时间对齐。
+   grid-template-columns 不写死在这里 —— 由 :style="columnStyle" 动态给出,
+   这样拖动列头手柄才能改变列宽。这里只兜一个默认值,防止 JS 没跑起来时布局塌掉。 */
 .file-list li {
   display: grid;
   grid-template-columns: 1fr 90px 130px;
@@ -1082,6 +1178,66 @@ ul {
 .tree-list,
 .tree-list > li {
   list-style: none;
+}
+
+/* ===== 列宽拖拽手柄 ===== */
+/* 手柄不能用 position: absolute 挂在 .col-name 里 ——
+   那个 span 有 overflow: hidden(为了省略号),手柄会被裁掉看不见。
+   所以手柄正常参与布局,贴在列头文字的右边,靠负 margin 跨到列间隙上。 */
+.file-list .col-resizer {
+  display: inline-block;
+  width: 8px;
+  /* 高度给足。inline-block 用百分比高度在行内布局里不可靠
+     (父元素没有明确高度时会被算成 auto),所以直接写死一个够高的值,
+     再靠负 margin 上下撑开,视觉上就是一条贯穿列头的竖线。 */
+  height: 16px;
+  margin-top: -6px;
+  margin-bottom: -6px;
+  margin-left: 4px;
+  margin-right: -12px;
+  vertical-align: middle;
+  cursor: col-resize;
+  position: relative;
+}
+/* 分隔线常驻显示,鼠标移上去变成蓝色。
+   之前只在 hover 时显形,结果界面上完全看不出哪里能拖 ——
+   资源管理器是一直有一条浅色分隔线的,这样用户才知道边界在哪。
+   颜色和透明度都调过:1px + 0.45 透明度在深色背景上实测几乎看不见,
+   所以线宽给 1.5px、透明度 0.7,保证深浅主题下都能一眼看到边界。 */
+.file-list .col-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--text-dim);
+  opacity: 0.7;
+  transition: background-color 0.1s ease, opacity 0.1s ease, width 0.1s ease;
+}
+/* 鼠标靠近或正在拖动时,分隔线变成强调色 */
+.file-list .col-resizer:hover::after,
+.file-list .col-resizer.dragging::after {
+  background: var(--accent);
+  opacity: 1;
+  /* 悬停时线加粗一点,更好点中 */
+  width: 2px;
+  margin-left: -1px;
+}
+/* 大小列文字是右对齐的,手柄要放到文字左边,否则会跑到列外 */
+.file-list .col-size .col-resizer {
+  margin-left: -12px;
+  margin-right: 4px;
+}
+/* 拖动期间:整个窗口保持 col-resize 光标,并禁止选中文字。
+   否则鼠标移出列头后光标会跳回箭头,手感很割裂。 */
+body.col-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+body.col-resizing * {
+  cursor: col-resize !important;
 }
 /* 文件列表的行悬停。
    注意这里必须排除树的 li —— 树节点自己也包在 li 里,
