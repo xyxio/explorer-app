@@ -1,6 +1,6 @@
 # 个性化资源管理器软件 — Handoff
 
-> 交接文档。写于 2026-12-13，此时项目 16 次提交、219 行源码、功能基本可用。
+> 交接文档。最近更新于 2026-12-13，此时项目 10 次提交、599 行源码（含 index.html）。
 > 目的：即使换一个 AI 会话、换一台机器、隔几个月回来，也能接着往下做。
 
 ---
@@ -10,8 +10,8 @@
 一个用 **Electron + Vue 3 + JavaScript** 写的 Windows 文件资源管理器，自用。
 
 - 位置：`D:\DSH\个性化资源管理器软件`
-- 仓库：**目前只有本地仓库，没有任何远程仓库**（没有 GitHub 私有仓库）
-- 分支：`main` 是稳定线，`feature-dirTree` 是当前开发线
+- 仓库：**只有本地仓库，没有任何远程仓库**（没有 GitHub 私有仓库）
+- 分支：**只有 `main` 一条线**，没有其他开发分支
 
 ### 为什么用这套技术栈
 
@@ -50,32 +50,36 @@ vite-plugin-vue-devtools 8.2.1
 | 空目录提示 | 可用 | `v-if="items.length === 0"` |
 | 文件系统真实图标 | 可用 | `app.getFileIcon` + 按扩展名缓存 |
 | 目录图标 | **用 emoji 兜底** | 见"已知问题" |
-| **左侧目录树** | **未做** | 下一步 |
-| 盘符枚举 | **代码已写一半** | 见"未提交改动" |
-| 错误处理 | 未做 | 见"下一步" |
-| 加载状态 | 未做 | — |
+| **盘符枚举** | 可用 | `list-drives` 通道，A-Z 逐个试探 |
+| **左侧目录树** | 可用 | `TreeNode.vue` 递归组件 + 懒加载 |
+| **树与列表联动** | 可用 | `revealPath` 自动展开到当前路径 |
+| **错误处理** | 可用 | 顶部错误条 + 错误码分类 |
+| **加载状态** | 可用 | `isLoading` 显示"读取中…" |
+| **深色主题** | 可用 | CSS 变量 + `prefers-color-scheme` 自动跟随 |
 | 打包成 exe | 未做 | — |
+| 路径可输入 | 未做 | — |
 
 ---
 
 ## 三、架构：三层代码两个进程
 
 ```
-┌─────────────────────────────────────────────┐
-│ 主进程  src/main/index.js（85 行）           │
-│   Node 环境：读写文件、开窗口、系统图标       │
-│   入口：package.json 的 "main": out/main/... │
-└───────────────┬─────────────────────────────┘
+┌──────────────────────────────────────────────┐
+│ 主进程  src/main/index.js（102 行）           │
+│   Node 环境：读写文件、开窗口、系统图标        │
+│   入口：package.json 的 "main": out/main/index.js │
+└───────────────┬──────────────────────────────┘
                 │ IPC，通道名必须两边一致
-┌───────────────┴─────────────────────────────┐
-│ 渲染进程  src/renderer/（Chromium 页面）     │
-│                                              │
-│  ├ 隔离世界：src/preload/index.js（16 行）   │
-│  │   唯一能用 ipcRenderer / contextBridge    │
-│  │                                           │
-│  └ 主世界：src/renderer/src/App.vue（87 行） │
-│       Vue 代码，有 DOM，没有文件权限          │
-└─────────────────────────────────────────────┘
+┌───────────────┴──────────────────────────────┐
+│ 渲染进程  src/renderer/（Chromium 页面）      │
+│                                               │
+│  ├ 隔离世界：src/preload/index.js（18 行）    │
+│  │   唯一能用 ipcRenderer / contextBridge     │
+│  │                                            │
+│  └ 主世界：                                   │
+│      ├ App.vue（399 行）   布局、列表、树状态 │
+│      └ TreeNode.vue（63 行）递归树节点组件    │
+└──────────────────────────────────────────────┘
 ```
 
 **关键规则**：渲染进程不能读文件，一切经 preload 转发到主进程。
@@ -87,7 +91,9 @@ vite-plugin-vue-devtools 8.2.1
 | `read-dir` | `readDir(dirPath)` | 读目录 + 取图标 + 排序 |
 | `parent-path` | `getParentPath(dirPath)` | `dirname` 取上一级 |
 | `open-file` | `openFile(filePath)` | `shell.openPath` |
-| （未完成）`list-drives` | `listDrives()` | 枚举 A-Z 盘符 |
+| `list-drives` | `listDrives()` | 枚举 A-Z 盘符 |
+
+**新增通道要改两处**：主进程 `ipcMain.handle('名字')` + preload `invoke('名字')`。**名字写错不报错，只是永远 pending**。
 
 ---
 
@@ -100,14 +106,16 @@ D:\DSH\个性化资源管理器软件\
 ├── electron.vite.config.mjs   三端构建配置
 ├── .gitignore                 排除 node_modules / out / .idea / .vscode
 ├── .gitattributes             * text=auto（统一 LF）
+├── handoff.md                 本文档
 └── src/
-    ├── main/index.js          主进程，85 行
-    ├── preload/index.js       安全桥，16 行
+    ├── main/index.js          主进程，102 行
+    ├── preload/index.js       安全桥，18 行
     └── renderer/
         ├── index.html         页面骨架
         └── src/
             ├── main.js        挂载 Vue，5 行
-            └── App.vue        全部界面逻辑，87 行
+            ├── App.vue        布局、文件列表、树状态，399 行
+            └── TreeNode.vue   递归树节点，63 行
 ```
 
 **`out/` 是构建产物，不入库**。dev 模式下 `out/` 只有 `main` 和 `preload`，`renderer` 在内存里由 Vite 服务器提供。
@@ -123,7 +131,7 @@ npm run dev          # 开发，带热更新和 DevTools
 npm run build        # 生产构建
 ```
 
-### 三个环境坑（都踩过）
+### 环境坑
 
 **① `npm init -y` 会失败**
 
@@ -142,6 +150,23 @@ node node_modules/electron/install.js
 **③ 中文路径完全没问题**
 
 中文只影响 `npm init`，`npm install`、`node`、`electron` 都正常支持中文路径。
+
+### ④ 在 DSH 里启动会报 `Cannot read properties of undefined (reading 'handle')`
+
+**这是环境假象，不是代码问题。** DSH 宿主进程注入了 `ELECTRON_RUN_AS_NODE=1`，
+这个变量会让 `electron.exe` 退化成纯 Node 运行：`require('electron')` 只返回二进制路径字符串，
+`ipcMain` / `app` 全是 undefined，于是主进程第一行 `ipcMain.handle(...)` 就炸。
+
+报错特征：栈里出现 `Node.js v24.xx.x` 和 `Module.executeUserEntryPoint`，说明根本不是 Electron 在跑。
+
+**解决**：启动前清掉这个变量。
+
+```powershell
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+.\node_modules\electron\dist\electron.exe .
+```
+
+`npx electron .` 在这台机器上也不可靠，直接用 `node_modules` 里的二进制最稳。
 
 ---
 
@@ -167,6 +192,8 @@ node node_modules/electron/install.js
 | `An entry point is required` | 缺 `src/preload/index.js` |
 | 通道无响应 | 两边通道名不一致，**不报错，只是永远 pending** |
 | `{{ }}` 少写左括号 | 模板变成纯文本，原样输出 |
+| **树里节点全点不开** | 根节点字段叫 `path`，子节点来自 `readDir` 叫 `fullPath`，模板里读 `node.path` 全是 `undefined` |
+| **Vue 里两套 `<style>` 结构写错** | 把 `<style>` 嵌套进了没关闭的 `<style scoped>`，导致 CSS 变量全部失效（`var(--bg)` 读出来是空串） |
 
 ### 语法类
 
@@ -184,6 +211,27 @@ node node_modules/electron/install.js
 | 换行符噪音 | 编辑器写 CRLF、仓库存 LF，`.gitattributes` 加 `* text=auto` 解决 |
 | `npm init -y` 失败 | 中文文件夹名 |
 | Electron 未安装 | 手动跑 `install.js` |
+| `ELECTRON_RUN_AS_NODE=1` | 见第五节 ④，DSH 环境专有 |
+
+### IPC 错误对象类（重要）
+
+**`Error` 对象跨 IPC 传回渲染进程后，自定义字段（如 `code`）会丢失**，只剩 `message`。
+
+实测：主进程抛 `EPERM`，渲染进程拿到的 `e.code` 是 `undefined`，`e.message` 是：
+
+```
+Error invoking remote method 'read-dir': Error: EPERM: operation not permitted, scandir 'D:\System Volume Information'
+```
+
+**所以错误码必须从 `message` 里用正则提取**，不能直接读 `e.code`：
+
+```js
+const errorCodeOf = e => {
+  if (e?.code) return e.code
+  const hit = String(e?.message || '').match(/\b(EACCES|EPERM|ENOENT|EBUSY|ENOTDIR)\b/)
+  return hit ? hit[1] : ''
+}
+```
 
 ---
 
@@ -211,79 +259,64 @@ Electron 启动读这个字段，要的是**能直接运行的 JS**。源码用 
 
 实测 `app.getFileIcon` 对 `D:\`、`C:\Windows`、普通目录返回**完全相同的 md5**，而且是磁盘样式。系统 API `SHGetFileInfo` 能区分（盘符 iIcon=8，文件夹 iIcon=3），但 Electron 拿不到这个区别。换 size、换路径写法都无效。
 
----
+### 为什么目录树用懒加载
 
-## 八、未提交的改动
+一次读完整个磁盘会卡很久，而且会撞上 `System Volume Information` 这类读不了的目录。
+**展开一个节点才读它的子目录**，`treeOf` 按路径缓存已读过的结果，第二次展开不再读盘。
 
-当前 `feature-dirTree` 分支有 1 个文件未提交：
+### 为什么树的字段统一成 `path`
 
-```
-M src/main/index.js
-```
+根节点（盘符）来自主进程 `list-drives`，字段是 `{ name, path }`；
+子节点来自 `read-dir`，字段是 `{ name, fullPath, isDirectory, icon }`。
+两种字段名混用会导致模板里读不到值。**在 `loadChildren` 里做一次归一化**，
+把 `fullPath` 映射成 `path`，后面的树代码只认 `path`。
 
-内容：加了一行 `import {accessSync, constants} from 'node:fs'`，**但 `list-drives` 通道还没写**。
+### 为什么树和列表要联动
 
-这是做盘符枚举做到一半。**要么补完提交，要么丢弃。**
+`loadDir` 结尾调用 `revealPath`，把当前路径的整条链逐级展开。
+这样从右侧点进任何文件夹，左侧树都会自动跟过去，两边永远一致。
 
----
+### 为什么折叠不改变当前目录
 
-## 九、下一步：目录树
+点 `−` 只是收起视觉，右侧列表不动。这样可以在树里浏览位置、同时保持右侧内容不变。
 
-### 分三步，别一次做完
+### 为什么错误用顶部错误条而不是 `alert`
 
-**第一步：盘符枚举**（做到一半）
+`alert` 会打断操作且必须手动确认。目录树懒加载时一次读失败就可能连弹多个，非常烦人。
+改成顶部一条红色横条，带 `×` 可关闭，不阻塞任何操作。
 
-```js
-ipcMain.handle('list-drives', () => {
-    const drives = []
-    for (let i = 65; i <= 90; i++) {
-        const letter = String.fromCharCode(i)
-        const root = letter + ':\\'
-        try {
-            accessSync(root, constants.F_OK)
-            drives.push({ name: letter + ':', path: root })
-        } catch { }
-    }
-    return drives
-})
-```
+### 为什么主题用 CSS 变量
 
-实测 26 次检查 1ms。preload 加 `listDrives`，界面加一排盘符按钮，点一下 `loadDir(d.path)`。
-
-**第二步：树形结构**
-
-- 组件拆分：从 `App.vue` 拆出 `DirTree.vue` 和 `FileList.vue`
-- 递归组件：树节点自己渲染自己
-- 懒加载：点开才读子目录，**不要一次读完整个磁盘**
-
-**第三步：错误处理**（建议提前到第二步之前）
-
-```js
-const loadDir = async (target) => {
-    if (target) currentPath.value = target
-    try {
-        items.value = await window.api.readDir(currentPath.value)
-    } catch (e) {
-        items.value = []
-        alert('读取失败：' + e.message)
-    }
-}
-```
-
-**为什么必须做**：读 `C:\System Volume Information` 这类目录会抛 EACCES，现在没人 catch，界面看起来像卡死。
+配色集中在 `:root` 一组变量里，加主题、调色只改一处。
+**变量必须定义在非 scoped 的 `<style>` 块**，否则 `TreeNode.vue` 的 scoped 样式读不到，
+会出现树深一半、列表浅一半的割裂。
 
 ---
 
-## 十、git 状态与操作约定
+## 八、git 状态与操作约定
 
 ### 当前
 
 ```
-* feature-dirTree  748c59d 调整代码注释
-  main             42741bd 补充代码注释
+* main   ef6a73f 适配深色主题:改用 CSS 变量,跟随系统自动切换
 ```
 
-**16 次提交，全部在本地。没有远程仓库。**
+**10 次提交，全部在本地。没有远程仓库。只有 `main` 一条分支。**
+
+### 提交历史（由新到旧）
+
+```
+ef6a73f 适配深色主题:改用 CSS 变量,跟随系统自动切换
+00421cf 加入错误处理与加载状态
+272e851 实现左侧目录树:盘符枚举 + 递归 TreeNav + 与文件列表联动
+dbde568 添加项目交接文档 handoff.md
+3d7fdfe 实现系统图标:按扩展名缓存,目录用 emoji 兜底
+65f6695 实现选中态与排序:文件夹优先,中文按拼音
+0a84a94 实现双击打开文件:shell.openPath 交给系统默认程序
+be7a814 实现目录导航:进入子目录、上一级返回、初始化读取
+1872d9d 实现目录读取:主进程 read-dir 通道,界面列出文件
+b4262ab 搭建 Electron + Vue 3 骨架,窗口能显示界面
+```
 
 ### 分支工作流
 
@@ -310,36 +343,142 @@ git branch -d feature/xxx
 
 **不用 Conventional Commits**。理由：单人项目、没有自动生成发布日志的需求、加前缀只增加负担。写清"这次改了什么"即可，中文即可。
 
+**一次提交只做一件事**（目录树一次、错误处理一次、深色一次、文档一次），
+这样 `git log` 一眼能看出每次改了什么，出问题也好回滚。
+
 ---
 
-## 十一、已知问题
+## 九、给 AI 助手的硬性规矩（测试相关）
+
+### 绝对不要用会抢焦点的方式测试
+
+这个项目是自用工具，用户经常在旁边做别的事情。**测试时抢走焦点会打断用户工作。**
+
+| 禁止 | 原因 |
+|---|---|
+| `SetForegroundWindow` | 抢前台焦点 |
+| `SetWindowPos(HWND_TOPMOST)` | 窗口压在一切之上 |
+| 屏幕抓取（`CopyFromScreen`） | 需要窗口可见且在前台，容易截到别的窗口 |
+| 用记事本 / 计算器 / 画图做测试替身 | 会弹窗、抢焦点 |
+
+**实测结论（2026-12-13 验证，分三次追踪）**：
+
+1. **普通 `Start-Process electron.exe .` 启动 Electron 窗口不抢焦点。**
+   实测启动后 1/2/3/5 秒四次采样，`GetForegroundWindow()` 一直是同一个值（Edge 的窗口），
+   前台窗口完全没变。Electron 主进程 `MainWindowHandle` 已经存在，但没抢前台。
+
+2. **`-WindowStyle Minimized` 对 Electron 无效。** 那个参数是给 `Start-Process` 创建的控制台进程用的，
+   Electron 自己创建窗口时不认它，实测窗口照样 1101x771 且在前台。
+
+3. **`SetForegroundWindow` 和 `SetWindowPos(HWND_TOPMOST)` 会立刻抢走焦点。**
+   这是之前打断用户的直接原因，已经废除，以后截图一律用 `PrintWindow`。
+
+4. **另一个隐藏元凶：DSH 宿主进程本身会抢焦点。**
+   实测在第 8 秒时前台窗口从 Edge 变成了 `DeepSeek Harness.exe` 的窗口。
+   这和本次测试无关，是 DSH 自己的 GUI 在后台跳出来。
+   如果用户抱怨"经常被打断"，先看抢焦点的是哪个进程：
+
+   ```powershell
+   Add-Type @"
+   using System;
+   using System.Runtime.InteropServices;
+   public class WF {
+     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+   }
+   "@
+   $fg = [WF]::GetForegroundWindow()
+   $pid_ = 0
+   [WF]::GetWindowThreadProcessId($fg, [ref]$pid_) | Out-Null
+   Get-Process -Id $pid_ | Select-Object Id, ProcessName, MainWindowTitle
+   ```
+
+
+**正确做法**：直接 `Start-Process` 启动（不附加任何窗口操作），用 `PrintWindow` 离屏截取内容。
+窗口可以在后台、被遮挡、甚至最小化。
+
+```powershell
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class W {
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+$p = Start-Process '.\node_modules\electron\dist\electron.exe' -ArgumentList '.' -PassThru
+Start-Sleep -Seconds 6
+$h = $p.MainWindowHandle
+$r = New-Object W+RECT
+[W]::GetWindowRect($h, [ref]$r) | Out-Null
+$bmp = New-Object System.Drawing.Bitmap ($r.Right-$r.Left), ($r.Bottom-$r.Top)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$hdc = $g.GetHdc()
+[W]::PrintWindow($h, $hdc, 2)   # flags=2 是 PW_RENDERFULLCONTENT,Chromium 窗口必须用
+$g.ReleaseHdc($hdc); $g.Dispose()
+$bmp.Save('shot.png', [System.Drawing.Imaging.ImageFormat]::Png)
+Stop-Process -Id $p.Id -Force
+```
+
+**验证是否抢了焦点**（自查用）：
+
+```powershell
+$before = [WFg]::GetForegroundWindow()
+# ... 启动并测试 ...
+$after = [WFg]::GetForegroundWindow()
+"是否抢焦点: $($before -ne $after)"
+```
+
+**验证数据而非截图**：如果只是想确认逻辑对不对，用 `executeJavaScript` 把结果读回来，
+完全不用看窗口、也不用截图。例如对比主题变量是否生效、树数据是否正确。
+
+### 如果用临时主进程做调试
+
+`electron.exe` 的第一个参数被当作 **app 目录**，它读的是该目录的 `package.json` 的 `main` 字段。
+想跑自定义入口，就要建一个临时目录，自备 `package.json`：
+
+```
+.dbgapp/
+├── package.json     {"name":"dbg","main":"main.js"}
+└── main.js          require('../out/main/index.js') 后再加探针
+```
+
+`.dbgapp` 这类临时目录**用完立刻删**，不要留在仓库里，更不要提交。
+
+---
+
+## 十、已知问题
 
 | 问题 | 严重度 | 说明 |
 |---|---|---|
 | 目录图标是 emoji | 低 | Electron on Windows 的 `getFileIcon` 限制 |
-| 无错误处理 | **中** | 读受保护目录时静默失败，界面像卡死 |
-| 无加载状态 | 中 | 读大目录时有短暂无反馈 |
-| 路径不可输入 | 低 | 只能点、不能直接跳转 |
 | 无打包 | 低 | 还不能生成 exe |
 | 无远程仓库 | **中** | 换机器或硬盘坏了就没了 |
+| 路径不可输入 | 低 | 只能点、不能直接跳转 |
 | 图标缓存不过期 | 低 | 改了文件关联要重启程序 |
+| 树没有展开/折叠全部 | 低 | 大目录里找位置要一层层点 |
+| 深色主题不能手动切 | 低 | 只能跟随系统，没有开关 |
 
 ---
 
-## 十二、如果要继续做：优先级建议
+## 十一、如果要继续做：优先级建议
 
 | 顺序 | 任务 | 理由 |
 |---|---|---|
-| 1 | 补完盘符枚举 | 已做一半，收尾成本低 |
-| 2 | 错误处理 | 20 行代码，收益立刻可见 |
-| 3 | 推送到 GitHub 私有仓库 | 备份，换机器能继续 |
-| 4 | 组件拆分 + 目录树 | 最大的功能块 |
-| 5 | 加载状态、路径输入 | 体验优化 |
-| 6 | 打包 exe + 签名 | 交付形态 |
+| 1 | 推送到 GitHub 私有仓库 | 备份，换机器能继续，**当前最大风险** |
+| 2 | 打包 exe + 签名 | 交付形态，能双击运行 |
+| 3 | 路径输入框 | 体验优化，能直接跳转 |
+| 4 | 树的全展开/折叠、当前节点滚动到位 | 大目录下找位置 |
+| 5 | 深色/浅色手动切换 | 目前只能跟随系统 |
+
+**注意**：交付 exe 前要先签名，否则 Windows 会弹"未知发布者"。
+签名流程见 `skill windows-code-signing`。
 
 ---
 
-## 十三、工具与环境备忘
+## 十二、工具与环境备忘
 
 ### 这台机器上验证过的可用工具
 
@@ -357,22 +496,31 @@ git branch -d feature/xxx
 - **GitHub 直连超时**，git 命令需要配代理（`127.0.0.1:17890`）才能 push/pull
 - `web_fetch` 工具可以访问 GitHub API，`pwsh` 里 curl 不行（schannel 问题），Python 可以
 
-### 一个调试技巧
+### 备份约定
 
-**浏览器里打不开数据**是正常的——`window.api` 是 preload 在窗口创建时注入的，普通浏览器没有。想在浏览器里调样式，临时在 `onMounted` 塞假数据。想在 Electron 里调组件树，装 `vite-plugin-vue-devtools`（已装）。
+改代码前先备份到 `D:\DSH\备份\个性化资源管理器软件-<改动名>-<时间戳>\`，
+只备份 `src/` 和 `package.json` 即可（`node_modules` 和 `out` 不用备份）。
 
 ---
 
-## 十四、给接手者（人或 AI）的话
+## 十三、给接手者（人或 AI）的话
 
-这个项目的全部源码只有 **219 行**，但完整走通了 Electron 的三层架构。
+这个项目的全部源码只有 **599 行**（含 `index.html`；其中 5 个 js/vue 文件 587 行），
+但完整走通了 Electron 的三层架构，再加上目录树、错误处理、主题系统这几个真实工程问题。
 
 **它的价值不在于功能多少，而在于每一行都理解过。**
 
-如果继续开发，注意两件事：
+如果继续开发，注意四件事：
 
-**① 一次只改一处，改完立刻验证。** 这个项目踩过的坑里，有一半是"两个错误叠在一起"导致的排查困难（比如 `precess` 拼写 + 错误的分支加载逻辑）。
+**① 一次只改一处，改完立刻验证。** 这个项目踩过的坑里，有一半是"两个错误叠在一起"
+导致的排查困难（比如 `precess` 拼写 + 错误的分支加载逻辑；字段名不统一 + 树渲染时机）。
 
-**② 先跑通再优化。** 目录树不要一开始就做递归 + 懒加载 + 组件拆分的完整版，先做盘符列表，验证链路，再往上加。
+**② 先跑通再优化。** 目录树是先做盘符、再验证链路、最后加递归的，不是一次写完。
 
-现有代码里保留了大量中文注释，那些边理解边写的注释比代码本身更能说明当时想的是什么。**改动时不要顺手删注释**，除非确认那句话已经错了。
+**③ 改完要真的跑起来看。** 构建通过不代表能用——字段名不统一那个 bug，
+`npm run build` 一路绿灯，只有真的打开窗口点一下才暴露。
+
+**④ 测试不要抢用户焦点。** 见第九节，这是本条规矩的由来。
+
+现有代码里保留了大量中文注释，那些边理解边写的注释比代码本身更能说明当时想的是什么。
+**改动时不要顺手删注释**，除非确认那句话已经错了。
