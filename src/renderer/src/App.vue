@@ -422,15 +422,6 @@ const onBlankContextMenu = (e) => {
   menuTarget.value = null
   menuPos.value = { x: e.clientX, y: e.clientY }
   menuItems.value = [
-    // 排序方式:一行两个按钮,点哪个切哪个。
-    // 当前生效的那个高亮(active),点它自己不再响应(disabled 交给 setSortMode 里的判断)
-    {
-      row: [
-        { key: 'sort-name', label: '名称排序', active: sortMode.value === 'name' },
-        { key: 'sort-custom', label: '自定义排序', active: sortMode.value === 'custom' }
-      ]
-    },
-    { separator: true },
     { key: 'new-folder', label: '新建文件夹' },
     { key: 'new-file', label: '新建文件' },
     { separator: true },
@@ -471,9 +462,6 @@ const onMenuSelect = (key) => {
     case 'new-file': return askCreate('file')
     case 'paste': return doPaste()
     case 'refresh': return loadDir()
-    // 排序方式切换。这两个不针对某一项,所以不看 menuTarget
-    case 'sort-name': return setSortMode('name')
-    case 'sort-custom': return setSortMode('custom')
     // 自定义排序下的单项挪动
     case 'move-up': return moveItem(item, -1)
     case 'move-down': return moveItem(item, 1)

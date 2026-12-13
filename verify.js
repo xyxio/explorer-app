@@ -450,11 +450,11 @@ const findFreeName = async (dir, name, existing) => {
     check('未记录项排到末尾', appSrc.includes('Number.MAX_SAFE_INTEGER'))
     // 名称排序下上移下移要置灰（顺序是算出来的，挪了没用）
     check('名称排序下挪动置灰', appSrc.includes("disabled: !isCustom || idx <= 0"))
-    // 排序切换做成一行两个按钮
+    // 排序切换只在工具栏，右键菜单里不再重复放一份
     check('菜单支持 row 行', menuSrc.includes('item.row'))
     check('行按钮有选中态', menuSrc.includes('row-btn') && menuSrc.includes('active'))
-    check('空白菜单有排序切换行', appSrc.includes("label: '名称排序'") && appSrc.includes("label: '自定义排序'"))
-    // 工具栏上也要有常驻的排序切换（右键菜单不够显眼，用户找不到）
+    check('右键菜单没有排序切换', !appSrc.includes("label: '名称排序'"))
+    // 工具栏上要有常驻的排序切换
     check('工具栏有排序切换', appSrc.includes('class="sort-switch"'))
     check('工具栏排序按钮可点', /class="sort-btn"[\s\S]{0,120}@click="setSortMode\('name'\)"/.test(appSrc))
     check('排序按钮有选中态', appSrc.includes("active: sortMode === 'name'"))
