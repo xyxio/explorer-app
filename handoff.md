@@ -1,6 +1,6 @@
 # 个性化资源管理器软件 — Handoff
 
-> 交接文档。最近更新于 2026-12-13，此时项目 12 次提交。
+> 交接文档。最近更新于 2026-12-13，此时项目 14 次提交，已推送到 GitHub 私有仓库。
 > 应用源码 599 行（含 index.html），另有 133 行纯 Node 验证脚本 `verify.js`。
 > 目的：即使换一个 AI 会话、换一台机器、隔几个月回来，也能接着往下做。
 
@@ -11,7 +11,7 @@
 一个用 **Electron + Vue 3 + JavaScript** 写的 Windows 文件资源管理器，自用。
 
 - 位置：`D:\DSH\个性化资源管理器软件`
-- 仓库：**只有本地仓库，没有任何远程仓库**（没有 GitHub 私有仓库）
+- 仓库：**已推送到 GitHub 私有仓库** `https://github.com/xyxio/explorer-app`
 - 分支：**只有 `main` 一条线**，没有其他开发分支
 
 ### 为什么用这套技术栈
@@ -508,7 +508,7 @@ rm -f .*.png .dbgapp -r     # 清掉截图和临时目录
 |---|---|---|
 | 目录图标是 emoji | 低 | Electron on Windows 的 `getFileIcon` 限制 |
 | 无打包 | 低 | 还不能生成 exe |
-| 无远程仓库 | **中** | 换机器或硬盘坏了就没了 |
+| 无远程仓库 | ~~中~~ | **已解决**：2026-12-13 推送到 GitHub 私有仓库 |
 | 路径不可输入 | 低 | 只能点、不能直接跳转 |
 | 图标缓存不过期 | 低 | 改了文件关联要重启程序 |
 | 树没有展开/折叠全部 | 低 | 大目录里找位置要一层层点 |
@@ -520,11 +520,12 @@ rm -f .*.png .dbgapp -r     # 清掉截图和临时目录
 
 | 顺序 | 任务 | 理由 |
 |---|---|---|
-| 1 | 推送到 GitHub 私有仓库 | 备份，换机器能继续，**当前最大风险** |
-| 2 | 打包 exe + 签名 | 交付形态，能双击运行 |
-| 3 | 路径输入框 | 体验优化，能直接跳转 |
-| 4 | 树的全展开/折叠、当前节点滚动到位 | 大目录下找位置 |
-| 5 | 深色/浅色手动切换 | 目前只能跟随系统 |
+| ~~1~~ | ~~推送到 GitHub 私有仓库~~ | **已完成**（2026-12-13） |
+| 1 | 打包 exe + 签名 | 交付形态，能双击运行 |
+| 2 | 路径输入框 | 体验优化，能直接跳转 |
+| 3 | 树的全展开/折叠、当前节点滚动到位 | 大目录下找位置 |
+| 4 | 深色/浅色手动切换 | 目前只能跟随系统 |
+| 5 | 文件操作（新建、删除、重命名、复制粘贴） | 目前只能浏览，不能管理 |
 
 **注意**：交付 exe 前要先签名，否则 Windows 会弹"未知发布者"。
 签名流程见 `skill windows-code-signing`。
@@ -543,16 +544,89 @@ rm -f .*.png .dbgapp -r     # 清掉截图和临时目录
 | VS Code | 1.144.0 | 编辑器 |
 | Python | 3.10.4 | 辅助脚本 |
 
-### 网络
+### 网络（2026-12-13 实测更新）
 
 - npm 走国内镜像，正常
-- **GitHub 直连超时**，git 命令需要配代理（`127.0.0.1:17890`）才能 push/pull
+- **GitHub 直连可用**（原先记的"直连超时"已过时）。`git ls-remote` 直连公开仓库秒回。
+- **但环境变量里的代理会干扰认证**：这台机器的 `HTTPS_PROXY=http://127.0.0.1:17890`
+  会让带认证的请求返回 `fatal: unable to access ...: Empty reply from server`。
+  **推送时绕开代理**：
+
+  ```bash
+  env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY git push
+  ```
+
+  判断方法：`ls-remote` 公开仓库成功、私有仓库报 `Empty reply from server`，就是代理问题。
 - `web_fetch` 工具可以访问 GitHub API，`pwsh` 里 curl 不行（schannel 问题），Python 可以
 
 ### 备份约定
 
 改代码前先备份到 `D:\DSH\备份\个性化资源管理器软件-<改动名>-<时间戳>\`，
 只备份 `src/` 和 `package.json` 即可（`node_modules` 和 `out` 不用备份）。
+
+### 远程仓库（2026-12-13 已建立）
+
+```
+仓库:  https://github.com/xyxio/explorer-app   （Private）
+账户:  xyxio
+remote: origin → https://github.com/xyxio/explorer-app.git
+分支:  main 跟踪 origin/main
+```
+
+**注意**：本地 git 署名是 `xyx15x`（提交历史里显示这个名字），
+但 **GitHub 账户是 `xyxio`**，两者不是一回事，别搞混。
+
+#### 日常推送
+
+```bash
+env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY git push
+```
+
+必须绕开代理，原因见上一节。
+
+#### 认证是怎么配的（踩过两个坑）
+
+GitHub 2021 年后不再接受账号密码，必须用 Personal Access Token（PAT）。
+
+**坑一：交互式密码提示出不来**
+
+- 清空 `credential.helper` 想让 git 自己问密码 → 结果是**卡住不动、没有任何提示**
+- 设 `core.askpass=""` 想强制提示 → 结果更糟，直接静默卡死
+- 结论：**不要指望交互提示**，直接写进凭据管理器
+
+**坑二：凭据助手选哪个**
+
+- `git-credential-manager`（GCM）这台机器**没装**
+- `credential.helper wincred` 可用（Windows 原生凭据管理器）
+
+#### 正确的配置步骤
+
+```powershell
+# 1. 配置凭据助手
+git config --global credential.helper wincred
+
+# 2. 把 token 存进 Windows 凭据管理器（<TOKEN> 换成 ghp_ 开头的串）
+cmdkey /generic:git:https://github.com /user:xyxio /pass:<TOKEN>
+
+# 3. 推送（绕开代理）
+env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY git push
+```
+
+存进去之后 `git ls-remote` 和 `git push` 都会自动读凭据，不再询问。
+
+**验证凭据是否已存**：
+
+```powershell
+cmdkey /list | Select-String -Context 0,2 "git:https://github.com"
+```
+
+#### Token 生成
+
+https://github.com/settings/tokens → Generate new token (classic)
+→ 勾选 **`repo`** 权限 → 生成后立刻复制（页面关闭就看不到了）
+
+**安全提醒**：`cmdkey` 命令会让 token 明文出现在终端回显里。
+如果回显被记录（截图、日志、AI 会话），**用完立刻去 GitHub 撤销**。
 
 ---
 
