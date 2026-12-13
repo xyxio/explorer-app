@@ -400,41 +400,17 @@ const findFreeName = async (dir, name, existing) => {
         check(`样式类 .${c} 已定义`, new RegExp(`\\.${c}[\\s,{]`).test(appSrc))
     }
 
-    // ===== ⑳ 可拖拽列宽 =====
-    console.log('⑳ 可拖拽列宽')
+    // ===== ⑳ 工具栏精简 =====
+    console.log('⑳ 工具栏精简')
     // 上一级/刷新按钮已去掉（树能导航，右键菜单里有刷新）
     check('工具栏没有上一级按钮', !appSrc.includes('>上一级</button>'))
     check('工具栏没有刷新按钮', !appSrc.includes('>刷新</button>'))
-    // 列宽必须是响应式的，不能写死
-    check('有 columnWidths 状态', appSrc.includes('const columnWidths = ref('))
-    check('有 columnStyle 计算属性', appSrc.includes('const columnStyle = computed('))
-    check('列宽绑到 ul 的 style', /:style="columnStyle"/.test(appSrc))
-    check('grid 用动态列宽', appSrc.includes('gridTemplateColumns'))
-    // 拖拽用 pointer 事件（同时支持鼠标/触摸/笔）
-    check('拖拽用 pointerdown', /@pointerdown\.prevent="startResize"/.test(appSrc))
-    check('拖拽用 pointermove', appSrc.includes("addEventListener('pointermove'"))
-    check('拖拽用 pointerup', appSrc.includes("addEventListener('pointerup'"))
-    // 最小宽度限制
-    check('有列宽最小值', appSrc.includes('COL_MIN'))
-    // 两列此消彼长：总宽恒定，名称列不受影响
-    check('拖动时两列总宽恒定', appSrc.includes('const total = startSize + startTime'))
-    check('大小列有下限', appSrc.includes('Math.max(startSize + delta, COL_MIN.size)'))
-    check('时间列有下限', appSrc.includes('total - COL_MIN.time'))
-    // 记忆到 localStorage
-    check('列宽存到 localStorage', appSrc.includes('localStorage.setItem'))
-    check('启动时读回列宽', appSrc.includes('localStorage.getItem'))
-    // 读回的值必须校验，坏数据不能让布局塌掉
-    check('读回时校验数值', appSrc.includes('Number.isFinite(v)'))
-    // 拖拽期间光标保持 col-resize
-    check('拖拽时有全局光标类', appSrc.includes("classList.add('col-resizing')"))
-    check('样式类 .col-resizer 已定义', /\.col-resizer[\s,{:]/.test(appSrc))
-    // 分隔线必须默认可见。之前只在 hover 时显形，界面上完全看不出哪里能拖
-    check('分隔线默认可见（不靠 hover）', /\.col-resizer::after\s*\{[\s\S]{0,300}background:\s*var\(--text-dim\)/.test(appSrc))
-    // 颜色不能用 --border：深色主题下 #3c3c3c 贴 #1e1e1e 几乎看不见
-    check('分隔线不用 --border', !/\.col-resizer::after\s*\{[\s\S]{0,300}background:\s*var\(--border\)/.test(appSrc))
-    check('分隔线有透明度', /\.col-resizer::after\s*\{[\s\S]{0,300}opacity:\s*0\.[5-9]/.test(appSrc))
-    // 高度不能写 100%（inline-block 在行内布局里不可靠）
-    check('手柄高度不写 100%', !/\.col-resizer\s*\{[\s\S]{0,300}height:\s*100%/.test(appSrc))
+    // 列宽拖拽功能已整体回退，恢复成固定的三列布局。
+    // 拖拽在真实鼠标下始终不可用（多轮排查未定位到根因），先撤掉保证可用性。
+    check('列宽是固定值', appSrc.includes('grid-template-columns: 1fr 90px 130px'))
+    check('没有拖拽手柄残留', !appSrc.includes('col-resizer'))
+    check('没有拖拽状态残留', !appSrc.includes('columnWidths'))
+    check('没有调试残留', !appSrc.includes('dragDebug'))
 
     // ===== ⑭ 隐藏文件过滤 =====
     console.log('⑭ 隐藏文件过滤')
