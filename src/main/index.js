@@ -17,7 +17,10 @@ ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动�
         name: entry.name,
         isDirectory: entry.isDirectory(),
         fullPath: join(dirPath,entry.name),
-    }))
+    })).sort((a,b) => {
+        if (a.isDirectory !== b.isDirectory) return a .isDirectory ? -1 : 1 // 类型不同时,-1则a在前,1则a在后,文件夹在前
+        return a.name.localeCompare(b.name,'zh-CN')
+    })
 })
 
 // 注册'上一级'服务
@@ -45,7 +48,7 @@ const createWindow = () => {
     }
 }
 
-// 注册'打开文件'服务 => 交给系统默认程序
+// 注册'打开文件'服务 
 ipcMain.handle('open-file',async (e,filePath) => {
     return await shell.openPath(filePath)
 })
