@@ -121,8 +121,39 @@ const sizeLabel = item => {
   return formatSize(item.size)
 }
 
+// ===== 面包屑路径切分 =====
+// 把 "D:\DSH\个性化资源管理器软件" 拆成可点的一段段:
+//   [{ label: 'D:', path: 'D:\\' },
+//    { label: 'DSH', path: 'D:\\DSH' },
+//    { label: '个性化资源管理器软件', path: 'D:\\DSH\\个性化资源管理器软件' }]
+// 每一段都带着自己对应的完整路径,点哪段就跳到哪段。
+// 关键点:必须从完整路径一点点拼回去,不能靠字符串截取 ——
+// 否则遇到 D:\ 这种根目录或者名字里带反斜杠的文件夹就会拼错。
+const pathSegments = computed(() => {
+  const full = currentPath.value
+  if (!full) return []
+  // 统一成正斜杠再切,Windows 两种都认,这样切分逻辑不用关心用户怎么输入的
+  const norm = full.replace(/\//g, '\\')
+  const parts = norm.split('\\').filter(Boolean) // 去掉空串(根目录后面的那个反斜杠会产生空串)
+  const out = []
+  let acc = ''
+  for (const p of parts) {
+    // 第一段是盘符(C:),后面要补反斜杠变成 C:\;其余段直接接在后面
+    acc = acc === '' ? `${p}\\` : `${acc}${acc.endsWith('\\') ? '' : '\\'}${p}`
+    out.push({ label: p, path: acc })
+  }
+  return out
+})
+
+// 点面包屑的某一段 => 跳过去。
+// 复用 loadDir:它会读目录、出错时给提示、同步目录树,和点树节点是同一条路径
+const gotoSegment = async seg => {
+  if (seg.path === currentPath.value) return // 点的就是当前目录,不用动
+  await loadDir(seg.path)
+}
+
 // ===== 路径输入框 =====
-// 平时显示当前路径;点一下进入编辑态,可以手动输入或粘贴路径
+// 平时显示面包屑;点右侧空白处进入编辑态,可以手动输入或粘贴路径
 const pathInput = ref('') // 编辑中的值
 const pathEditing = ref(false) // 是否处于编辑态
 
@@ -610,7 +641,7 @@ const revealPath = async path => {
 
       <!-- 第三层:文件列表 -->
       <div class="list">
-        <!-- 路径栏:平时显示路径,点一下变输入框,回车跳转 -->
+        <!-- 路径栏:面包屑显示,每一段可点跳转;点右侧空白处变输入框 -->
         <div class="path-bar">
           <span class="path-label">路径</span>
           <input
@@ -624,8 +655,24 @@ const revealPath = async path => {
             ref="pathInputEl"
             autofocus
           />
-          <div v-else class="path-text" @click="startEditPath" title="点击编辑路径">
-            {{ currentPath }}
+          <!-- 面包屑:每段一个按钮,段之间插一个 › 分隔符。
+               最后一段是当前目录,样式加重一点;点它不做事(已经在里面了)。
+               点这一行最右边的空白区域(@click.self)进入编辑态。 -->
+          <div v-else class="path-crumbs" @click.self="startEditPath" title="点击空白处可手动输入路径">
+            <template v-for="(seg, i) in pathSegments" :key="seg.path">
+              <span v-if="i > 0" class="crumb-sep" aria-hidden="true">›</span>
+              <button
+                type="button"
+                class="crumb"
+                :class="{ current: i === pathSegments.length - 1 }"
+                @click.stop="gotoSegment(seg)"
+                :title="seg.path"
+              >
+                {{ seg.label }}
+              </button>
+            </template>
+            <!-- 这一块吃掉剩余宽度:点它就是"点空白",用来进入编辑态 -->
+            <span class="crumb-filler" @click="startEditPath"></span>
           </div>
         </div>
 
@@ -971,20 +1018,66 @@ button:disabled {
   font-size: 12px;
   flex-shrink: 0;
 }
-.path-text {
+/* 面包屑容器。
+   overflow: hidden 让路径太长时右边被裁掉而不是撑破布局 ——
+   和资源管理器一样,窗口窄了后面的段会看不见,但前面的盘符始终在。 */
+.path-crumbs {
   flex: 1;
-  cursor: text;
-  padding: 2px 0;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0; /* flex 子项要能收缩,否则 overflow 不生效 */
   overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 1px 0;
+  cursor: text; /* 点空白进入编辑,光标给成文本样式,提示这里能输入 */
   user-select: none;
 }
-.path-text:hover {
-  /* 悬停时文字变色提示可点。
-     这里不能用 --bg-selected —— 那是背景色,当文字色用会变成灰字看不清。
-     单独用强调色。 */
-  color: var(--accent);
+/* 每一段路径。用 button 是为了天然可聚焦、可回车触发,但要把按钮样式全清掉 */
+.crumb {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  /* 名字很长的段(比如"个性化资源管理器软件")单独限宽,超了显示省略号 */
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.crumb:hover {
+  background: var(--bg-hover);
+}
+/* 当前所在目录:加粗一点,一眼看出"我在哪"。
+   仍然可点,但点了没反应(见 gotoSegment 里的判断)。 */
+.crumb.current {
+  font-weight: 600;
+  color: var(--text);
+}
+.crumb.current:hover {
+  background: transparent; /* 当前段悬停不变色,避免误导"点了会跳" */
+  cursor: default;
+}
+/* 段之间的 › 分隔符 */
+.crumb-sep {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1;
+  user-select: none;
+}
+/* 吃掉剩余宽度的空白区:点它进入编辑态。
+   必须 flex: 1,否则它宽度为 0 点不中。 */
+.crumb-filler {
+  flex: 1;
+  min-width: 12px; /* 至少留一点宽度,保证路径再长也有地方可点 */
+  align-self: stretch;
+  cursor: text;
 }
 .path-input {
   flex: 1;

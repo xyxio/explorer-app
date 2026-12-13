@@ -273,9 +273,8 @@ const findFreeName = async (dir, name, existing) => {
     for (const c of selColors) {
         check(`选中色是中性灰: ${c}`, isNeutralGray(c), isNeutralGray(c) ? '' : '偏色，可能被误认成选中文字')
     }
-    // 强调色和选中色不能混用（之前 .path-text:hover 误用了 --bg-selected 当文字色）
+    // 强调色和选中色不能混用（曾经把 --bg-selected 当文字色用过）
     check('有独立的 --accent 强调色', /--accent:\s*#/.test(appSrc))
-    check('路径栏悬停用 accent 不是 bg-selected', /\.path-text:hover\s*\{[\s\S]{0,200}var\(--accent\)/.test(appSrc))
 
     // App.vue 里不能有全局的 li:hover / li { } 规则。
     // 树的节点也包在 li 里，全局给 li 上色会让悬停时整行被涂满，
@@ -399,6 +398,32 @@ const findFreeName = async (dir, name, existing) => {
     for (const c of cssClasses) {
         check(`样式类 .${c} 已定义`, new RegExp(`\\.${c}[\\s,{]`).test(appSrc))
     }
+
+    // ===== ㉑ 面包屑地址栏 =====
+    console.log('㉑ 面包屑地址栏')
+    // 路径要切成可点的段
+    check('有 pathSegments 计算属性', appSrc.includes('const pathSegments = computed('))
+    // 切分必须从完整路径逐段拼回去，不能字符串截取 —— 否则根目录和带反斜杠的名字会拼错
+    check('路径段逐段累加拼接', appSrc.includes('acc = acc === \'\' ? `${p}\\\\`'))
+    check('有跳转到某段的函数', appSrc.includes('const gotoSegment ='))
+    // 模板里渲染每段
+    check('模板渲染面包屑段', appSrc.includes('v-for="(seg, i) in pathSegments"'))
+    check('段可点击跳转', /@click\.stop="gotoSegment\(seg\)"/.test(appSrc))
+    check('有段之间的分隔符', appSrc.includes('class="crumb-sep"'))
+    // 最后一段是当前目录，要能区分出来
+    check('当前目录段有标记', appSrc.includes("i === pathSegments.length - 1"))
+    // 点空白进编辑态：手输路径的入口不能丢
+    check('点空白可进编辑态', appSrc.includes('@click.self="startEditPath"'))
+    check('空白区可点（filler）', appSrc.includes('class="crumb-filler"'))
+    // 旧的整行纯文本已去掉
+    check('没有旧的 path-text 残留', !appSrc.includes('path-text'))
+    // 样式
+    for (const c of ['path-crumbs', 'crumb', 'crumb-sep', 'crumb-filler']) {
+        check(`样式类 .${c} 已定义`, new RegExp(`\\.${c}[\\s,{:]`).test(appSrc))
+    }
+    // 面包屑容器必须能收缩 + 裁剪，否则长路径会撑破布局
+    check('面包屑容器可收缩', /\.path-crumbs\s*\{[\s\S]{0,300}min-width:\s*0/.test(appSrc))
+    check('面包屑容器裁剪溢出', /\.path-crumbs\s*\{[\s\S]{0,300}overflow:\s*hidden/.test(appSrc))
 
     // ===== ⑳ 工具栏精简 =====
     console.log('⑳ 工具栏精简')
