@@ -13,7 +13,7 @@ const emit = defineEmits(['toggle', 'open'])
 </script>
 
 <template>
-  <div class="node">
+  <div class="node" :class="{ current: currentPath === node.path }">
     <!-- 箭头只管展开/折叠。用 CSS 画三角形而不是字符:
          字符依赖字体有没有对应字形,缺字形时会退化成圆圈之类的怪符号;
          CSS 三角形用 border 画,形状/大小/颜色/旋转都能精确控制,也不会因字体变化 -->
@@ -22,8 +22,10 @@ const emit = defineEmits(['toggle', 'open'])
       :class="{ expanded: isExpanded(node.path) }"
       @click.stop="emit('toggle', node.path)"
     ></span>
-    <!-- 名字只管进入目录 -->
-    <span :class="{ active: currentPath === node.path }" @click.stop="emit('open', node)">
+    <!-- 名字只管进入目录。
+         当前目录的高亮已经画在 .node 上了,这里不再单独上色,
+         否则会出现"整行灰底 + 名字再叠一层"的双重背景 -->
+    <span @click.stop="emit('open', node)">
       📁 {{ node.name }}
     </span>
   </div>
@@ -54,6 +56,25 @@ const emit = defineEmits(['toggle', 'open'])
      而且双击进入目录时会触发浏览器的选词,所以这里必须单独关掉 */
   user-select: none;
   -webkit-user-select: none;
+  /* 悬停高亮。
+     全局的 li:hover 只给 li 上色,而节点的 div 铺满整行、把 li 的背景盖住了,
+     所以高亮必须画在 .node 自己身上。
+     这里用圆角和内缩,让它看起来像"一行被选中",而不是把整行涂满。 */
+  margin: 0 4px 0 2px;
+  padding: 1px 6px 1px 2px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background-color 0.08s ease;
+}
+.node:hover {
+  background: var(--bg-hover);
+}
+/* 当前目录所在节点:用选中色标出来,并且悬停时保持选中色不被覆盖 */
+.node.current {
+  background: var(--bg-selected);
+}
+.node.current:hover {
+  background: var(--bg-selected);
 }
 /* 三角形箭头:用 border 画出来的实心三角,指向右(折叠态)
    原理:元素宽高为 0,靠三条边框拼出三角。
@@ -79,9 +100,6 @@ const emit = defineEmits(['toggle', 'open'])
 /* 悬停时颜色变亮,提示可点 */
 .node .arrow:hover {
   border-left-color: var(--text);
-}
-.node span.active {
-  background: var(--bg-selected);
 }
 /* 名字和箭头也不许选,防止某些浏览器上父级 user-select 被覆盖 */
 .node .arrow,

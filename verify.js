@@ -135,6 +135,18 @@ if (existsSync(treePath)) {
     // 全局 li 上有 user-select: none，但节点名字是 span 不是 li，管不到
     check('树节点禁止选中文字', /\.node\s*\{[\s\S]{0,300}user-select:\s*none/.test(treeSrc))
     check('箭头和名字也禁止选中', /\.node \.arrow,\s*\n\.node > span\s*\{[\s\S]{0,100}user-select:\s*none/.test(treeSrc))
+
+    // 树节点悬停高亮必须画在 .node 上。
+    // 全局的 li:hover 只给 li 上色，而节点的 div 铺满整行、把 li 的背景盖住了，
+    // 所以高亮必须写在 .node 自己身上，否则鼠标移上去完全没有反应。
+    check('树节点有悬停高亮', /\.node:hover\s*\{[\s\S]{0,80}background:\s*var\(--bg-hover\)/.test(treeSrc))
+    // 当前目录用 .node.current 整行高亮，不再用名字 span 的 active 类
+    check('当前目录整行高亮', /\.node\.current\s*\{[\s\S]{0,80}background:\s*var\(--bg-selected\)/.test(treeSrc))
+    check('模板绑定 current 类', /class="node"[\s\S]{0,60}:class="\{ current: currentPath === node\.path \}"/.test(treeSrc))
+    // 不能同时存在 span.active，否则会叠出双重背景
+    check('名字 span 不再单独上色', !/span\.active/.test(treeSrc))
+    // 当前目录悬停时要保持选中色，不能被 hover 覆盖
+    check('当前目录悬停保持选中色', /\.node\.current:hover\s*\{[\s\S]{0,80}background:\s*var\(--bg-selected\)/.test(treeSrc))
 }
 
 // ===== ⑥ 文件操作：名称校验与重名生成 =====
