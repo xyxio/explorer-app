@@ -43,6 +43,102 @@ const readDirSafe = async path => {
   }
 }
 
+// ===== 排序 =====
+// 两种排序方式:
+//   'name' —— 默认,主进程 read-dir 已经按"文件夹优先 + 名称 zh-CN"排好,直接用它返回的顺序
+//   'custom' —— 用户自己定的顺序,存在本地配置里,按文件夹分别记
+const sortMode = ref('name')
+
+// 自定义顺序的存储结构:{ "D:\\DSH": ["备份", "笔记软件", ...], ... }
+// 键是文件夹的完整路径,值是名字数组(按用户排好的先后)。
+// 存名字而不是完整路径:文件夹改名/移动后顺序虽然对不上,但至少不会串到别的目录去,
+// 而且存名字更短、更易读。
+const CUSTOM_ORDER_KEY = 'explorer.customOrder'
+
+const loadCustomOrder = () => {
+  try {
+    const raw = localStorage.getItem(CUSTOM_ORDER_KEY)
+    if (!raw) return {}
+    const obj = JSON.parse(raw)
+    // 防御:必须是普通对象,值必须是数组
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {}
+    const out = {}
+    for (const [k, v] of Object.entries(obj)) {
+      if (Array.isArray(v)) out[k] = v.filter(x => typeof x === 'string')
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+const customOrder = ref(loadCustomOrder())
+
+const saveCustomOrder = () => {
+  try {
+    localStorage.setItem(CUSTOM_ORDER_KEY, JSON.stringify(customOrder.value))
+  } catch {
+    // 存不了就算了,不影响本次使用
+  }
+}
+
+// 当前文件夹的自定义顺序数组(没有就是空数组)
+const currentOrder = computed(() => customOrder.value[currentPath.value] || [])
+
+// 真正展示给列表的数组。
+// 名称模式:原样返回主进程给的顺序。
+// 自定义模式:按记下的名字顺序重排;没记过的新项(新建的文件、刚拷进来的)
+// 一律追加到末尾 —— 这样不会打乱已经排好的部分。
+const displayItems = computed(() => {
+  const list = items.value
+  if (sortMode.value !== 'custom') return list
+  const order = currentOrder.value
+  if (order.length === 0) return list // 这个文件夹还没自定义过,就按默认顺序
+  const rank = new Map()
+  order.forEach((name, i) => rank.set(name, i))
+  return [...list].sort((a, b) => {
+    const ra = rank.has(a.name) ? rank.get(a.name) : Number.MAX_SAFE_INTEGER
+    const rb = rank.has(b.name) ? rank.get(b.name) : Number.MAX_SAFE_INTEGER
+    if (ra !== rb) return ra - rb
+    // 两个都没在自定义顺序里(都是新项):保持主进程给的相对顺序
+    return 0
+  })
+})
+
+// 把当前展示顺序写进自定义顺序(切换排序方式或调整后调用)
+const syncOrderFromDisplay = () => {
+  const names = displayItems.value.map(x => x.name)
+  if (names.length === 0) return
+  customOrder.value = { ...customOrder.value, [currentPath.value]: names }
+  saveCustomOrder()
+}
+
+// 把某一项往上/下挪一格。
+// 只在自定义排序下可用 —— 名称排序的顺序是算出来的,挪了也没意义。
+const moveItem = (item, dir) => {
+  const list = [...displayItems.value]
+  const i = list.findIndex(x => x.fullPath === item.fullPath)
+  if (i < 0) return
+  const j = i + dir
+  if (j < 0 || j >= list.length) return // 已经在头/尾,不动
+  const tmp = list[i]
+  list[i] = list[j]
+  list[j] = tmp
+  // 直接用交换后的顺序落盘,不走 syncOrderFromDisplay ——
+  // 那个读的是 displayItems,而 displayItems 还没重新算,会拿到旧顺序
+  customOrder.value = { ...customOrder.value, [currentPath.value]: list.map(x => x.name) }
+  saveCustomOrder()
+}
+
+// 切换排序方式。
+// 切到自定义时,把当前看到的顺序原样记下来作为起点 ——
+// 否则第一次切过去是空顺序,列表看起来"没变化"但其实什么都没记住。
+const setSortMode = mode => {
+  if (mode === sortMode.value) return
+  if (mode === 'custom') syncOrderFromDisplay()
+  sortMode.value = mode
+}
+
 // ===== 目录树相关状态 =====
 const drives = ref([]) // 本机所有盘符(树的最顶层),来自主进程 list-drives
 const treeOf = ref({}) // 已展开节点的子项,键是目录完整路径。没展开的路径这里就没有记录
@@ -301,8 +397,15 @@ const onItemContextMenu = (e, item) => {
   selectItem(item) // 右键同时选中,符合 Windows 习惯
   menuTarget.value = item
   menuPos.value = { x: e.clientX, y: e.clientY }
+  // 自定义排序下才给"上移/下移":名称排序的顺序是算出来的,挪了也不会生效
+  const idx = displayItems.value.findIndex(x => x.fullPath === item.fullPath)
+  const isCustom = sortMode.value === 'custom'
   menuItems.value = [
     { key: 'open', label: item.isDirectory ? '打开' : '用默认程序打开' },
+    { separator: true },
+    // 已经在第一项/最后一项时置灰,点了也没用
+    { key: 'move-up', label: '上移', disabled: !isCustom || idx <= 0 },
+    { key: 'move-down', label: '下移', disabled: !isCustom || idx === displayItems.value.length - 1 },
     { separator: true },
     { key: 'rename', label: '重命名' },
     { key: 'copy', label: '复制' },
@@ -319,6 +422,15 @@ const onBlankContextMenu = (e) => {
   menuTarget.value = null
   menuPos.value = { x: e.clientX, y: e.clientY }
   menuItems.value = [
+    // 排序方式:一行两个按钮,点哪个切哪个。
+    // 当前生效的那个高亮(active),点它自己不再响应(disabled 交给 setSortMode 里的判断)
+    {
+      row: [
+        { key: 'sort-name', label: '名称排序', active: sortMode.value === 'name' },
+        { key: 'sort-custom', label: '自定义排序', active: sortMode.value === 'custom' }
+      ]
+    },
+    { separator: true },
     { key: 'new-folder', label: '新建文件夹' },
     { key: 'new-file', label: '新建文件' },
     { separator: true },
@@ -359,6 +471,12 @@ const onMenuSelect = (key) => {
     case 'new-file': return askCreate('file')
     case 'paste': return doPaste()
     case 'refresh': return loadDir()
+    // 排序方式切换。这两个不针对某一项,所以不看 menuTarget
+    case 'sort-name': return setSortMode('name')
+    case 'sort-custom': return setSortMode('custom')
+    // 自定义排序下的单项挪动
+    case 'move-up': return moveItem(item, -1)
+    case 'move-down': return moveItem(item, 1)
     // 树的操作不针对某一项,所以不看 menuTarget
     case 'tree-collapse': return collapseAll()
     case 'tree-expand': return expandAll()
@@ -683,18 +801,18 @@ const revealPath = async path => {
           </span>
         </div>
 
-        <p v-if="!isLoading && items.length === 0">当前文件夹是空的</p>
+        <p v-if="!isLoading && displayItems.length === 0">当前文件夹是空的</p>
         <!-- 空白处右键 => 针对当前目录的操作;点空白 => 清空选中 -->
         <ul class="file-list" @click.self="selectedPath = ''" @contextmenu.self="onBlankContextMenu">
           <!-- 列头:名称 / 大小 / 修改时间 -->
-          <li v-if="items.length" class="col-head">
+          <li v-if="displayItems.length" class="col-head">
             <span class="col-name">名称</span>
             <span class="col-size">大小</span>
             <span class="col-time">修改时间</span>
           </li>
           <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
           <li
-            v-for="item in items"
+            v-for="item in displayItems"
             :key="item.fullPath"
             :class="{ selected: selectedPath === item.fullPath }"
             @click="selectItem(item)"
@@ -778,6 +896,8 @@ const revealPath = async path => {
   /* 强调色:用于需要"变色提示"的地方(如路径栏悬停)。
      注意这不是背景色,不能和 --bg-selected 混用。 */
   --accent: #0a6ed1;
+  /* 铺在 --accent 背景上的文字色。浅色主题下强调色是深蓝,配白字 */
+  --accent-text: #ffffff;
   color-scheme: light;
 }
 
@@ -803,6 +923,8 @@ const revealPath = async path => {
     --arrow: #b0b0b0;
     /* 深色下强调色要亮一些,否则在深底上看不见 */
     --accent: #4fa3f7;
+    /* 深色下强调色是亮蓝,白字对比不够,改用深色字 */
+    --accent-text: #0b1c2c;
     color-scheme: dark;
   }
 }

@@ -12,6 +12,8 @@ const props = defineProps({
   y: { type: Number, default: 0 },
   // 菜单项:[{ key, label, disabled, danger, separator }]
   // separator: true 表示这是一条分隔线,不需要 key
+  // row: [{ key, label, active, disabled }] 表示这是一行并排的切换按钮
+  //      (比如"名称排序 | 自定义排序"),active 的那一项高亮
   items: { type: Array, default: () => [] }
 })
 
@@ -91,6 +93,20 @@ onUnmounted(() => {
   >
     <template v-for="(item, i) in visibleItems" :key="item.key || 'sep' + i">
       <div v-if="item.separator" class="sep"></div>
+      <!-- 一行并排的切换按钮:左右各一个,当前选中的高亮 -->
+      <div v-else-if="item.row" class="row">
+        <button
+          v-for="opt in item.row"
+          :key="opt.key"
+          type="button"
+          class="row-btn"
+          :class="{ active: opt.active, disabled: opt.disabled }"
+          :disabled="opt.disabled"
+          @click="onSelect(opt)"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
       <div
         v-else
         class="item"
@@ -107,7 +123,9 @@ onUnmounted(() => {
 .menu {
   position: fixed;
   z-index: 900;
-  min-width: 160px;
+  /* 比原来宽一点:顶部有"名称排序 | 自定义排序"两个按钮并排,
+     太窄会挤成一行小字 */
+  min-width: 200px;
   padding: 4px;
   background: var(--bg);
   color: var(--text);
@@ -144,5 +162,54 @@ onUnmounted(() => {
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+/* 一行并排的切换按钮(排序方式)。
+   做成"分段控件"的样子:外面一个整体边框,里面两个按钮紧贴,
+   只有选中的那个有底色。
+   之前是"两个独立按钮、未选中的透明背景",结果未选中的那个
+   看起来像一行普通文字,用户根本没意识到它是个能点的按钮 —— 实际发生过。 */
+.row {
+  display: flex;
+  margin: 2px 0 4px;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+.row-btn {
+  flex: 1;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  /* 未选中也要看得出可点:给一个细边框 */
+  border-color: var(--border);
+}
+.row-btn:hover:not(.disabled):not(.active) {
+  background: var(--bg);
+  border-color: var(--text-dim);
+}
+/* 当前选中的排序方式:实心强调色,和未选中的拉开差距 */
+.row-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+  cursor: default;
+}
+/* 选中项不再响应悬停变色,避免看起来还能点 */
+.row-btn.active:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.row-btn.disabled {
+  color: var(--text-dim);
+  cursor: default;
 }
 </style>

@@ -425,6 +425,28 @@ const findFreeName = async (dir, name, existing) => {
     check('面包屑容器可收缩', /\.path-crumbs\s*\{[\s\S]{0,300}min-width:\s*0/.test(appSrc))
     check('面包屑容器裁剪溢出', /\.path-crumbs\s*\{[\s\S]{0,300}overflow:\s*hidden/.test(appSrc))
 
+    // ===== ㉒ 自定义排序 =====
+    console.log('㉒ 自定义排序')
+    check('有排序方式状态', appSrc.includes("const sortMode = ref('name')"))
+    check('有 displayItems 计算属性', appSrc.includes('const displayItems = computed('))
+    check('列表用 displayItems 渲染', appSrc.includes('v-for="item in displayItems"'))
+    check('有自定义顺序存储', appSrc.includes('explorer.customOrder'))
+    check('有切换排序函数', appSrc.includes('const setSortMode ='))
+    check('有上移下移函数', appSrc.includes('const moveItem ='))
+    // 切到自定义时要把当前顺序记下来，否则第一次切过去是空的
+    check('切换时同步当前顺序', appSrc.includes('if (mode === \'custom\') syncOrderFromDisplay()'))
+    // 新项排在末尾，不能打乱已排好的顺序
+    check('未记录项排到末尾', appSrc.includes('Number.MAX_SAFE_INTEGER'))
+    // 名称排序下上移下移要置灰（顺序是算出来的，挪了没用）
+    check('名称排序下挪动置灰', appSrc.includes("disabled: !isCustom || idx <= 0"))
+    // 排序切换做成一行两个按钮
+    check('菜单支持 row 行', menuSrc.includes('item.row'))
+    check('行按钮有选中态', menuSrc.includes('row-btn') && menuSrc.includes('active'))
+    check('空白菜单有排序切换行', appSrc.includes("label: '名称排序'") && appSrc.includes("label: '自定义排序'"))
+    // 存储要有防御：坏数据不能让页面崩
+    check('读自定义顺序有校验', appSrc.includes('Array.isArray(v)'))
+    check('读自定义顺序有 try', /loadCustomOrder[\s\S]{0,200}catch/.test(appSrc))
+
     // ===== ⑳ 工具栏精简 =====
     console.log('⑳ 工具栏精简')
     // 上一级/刷新按钮已去掉（树能导航，右键菜单里有刷新）
