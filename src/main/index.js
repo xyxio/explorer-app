@@ -6,13 +6,13 @@ import {app,BrowserWindow,ipcMain,shell} from 'electron'
 // node: 前缀表示这是node内置模块,不用去node_modules里找
 // join用于路径拼接
 // dirname具体到路径而不是文件名(即取上一级)
-// extname 全称extraname,
+// extname 全称extraname,输个名字即可截取拓展名
 import {join, dirname,extname} from 'node:path' 
 import { readdir } from 'node:fs/promises' // 异步读目录,调用后返回的是promise,能被await
 
 const iconCache = new Map()
 
-// 获取图标,优先读缓存,没有用ele的原生方法,
+// 获取图标,优先读缓存
 const getIcon = (filePath, isDirectory) => {
     // 文件夹图标不用系统读取,直接用兜底的emoij
     if (isDirectory) return Promise.resolve('')
@@ -25,7 +25,6 @@ const getIcon = (filePath, isDirectory) => {
     iconCache.set(key,promise) 
     return promise
 }
-
 
 
 // 注册服务(让函数绑定一个给别的进程调用的名字, 服务名,函数)
