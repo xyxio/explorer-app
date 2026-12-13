@@ -193,11 +193,19 @@ const startResize = e => {
     document.body.classList.remove('col-resizing')
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
+    // 兜底事件也要一起摘掉,否则拖完还挂着监听
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
     saveColumnWidths()
   }
-  // 监听挂在 window 上:鼠标拖得比手柄快也不会丢事件
+  // 监听挂在 window 上:鼠标拖得比手柄快也不会丢事件。
+  // pointer 和 mouse 两套都监听:正常情况下浏览器会同时派发两者,
+  // 但某些环境(比如合成事件、老版 WebView)只有其中一套,双保险更稳。
+  // onMove 是幂等的(每次都按 startX 算绝对位置),重复触发不会累积误差。
   window.addEventListener('pointermove', onMove)
   window.addEventListener('pointerup', onUp)
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
 }
 
 // ===== 路径输入框 =====
@@ -727,11 +735,15 @@ const revealPath = async path => {
         >
           <!-- 列头:名称 / 大小 / 修改时间。
                名称列是 1fr 自适应,没有手柄;
-               大小列和时间列之间有一条边界可以拖,两列此消彼长、总宽不变 -->
+               大小列和时间列之间有一条边界可以拖,两列此消彼长、总宽不变。
+               手柄必须挂在 li 上、用绝对定位贴到列边界 ——
+               挂在 .col-size 里面会和右对齐的文字重叠(线会压在"大小"两个字上)。 -->
           <li v-if="items.length" class="col-head">
             <span class="col-name">名称</span>
             <span class="col-size">
               大小
+              <!-- 手柄放在大小列内部,但绝对定位到它的右边缘之外,
+                   这样位置永远跟着列宽走,不用在外面算公式 -->
               <span
                 class="col-resizer"
                 :class="{ dragging: dragColumn === 'size-time' }"
@@ -1181,23 +1193,28 @@ ul {
 }
 
 /* ===== 列宽拖拽手柄 ===== */
-/* 手柄不能用 position: absolute 挂在 .col-name 里 ——
-   那个 span 有 overflow: hidden(为了省略号),手柄会被裁掉看不见。
-   所以手柄正常参与布局,贴在列头文字的右边,靠负 margin 跨到列间隙上。 */
-.file-list .col-resizer {
-  display: inline-block;
-  width: 8px;
-  /* 高度给足。inline-block 用百分比高度在行内布局里不可靠
-     (父元素没有明确高度时会被算成 auto),所以直接写死一个够高的值,
-     再靠负 margin 上下撑开,视觉上就是一条贯穿列头的竖线。 */
-  height: 16px;
-  margin-top: -6px;
-  margin-bottom: -6px;
-  margin-left: 4px;
-  margin-right: -12px;
-  vertical-align: middle;
-  cursor: col-resize;
+/* 手柄挂在 .col-size 里面,绝对定位到这一列的右边缘之外。
+   这样它的位置永远跟着"大小列"的实际宽度走,不需要在外面用公式推算
+   (推算过一次,因为 padding box / grid gap 的口径差 20px,对不上)。
+
+   .col-size 是 text-align: right,文字贴着右边。
+   手柄用 right: -13px 推到列外(负值 = 往右超出),正好落在
+   大小列和时间列之间的间隙上,不会压住"大小"两个字。 */
+.file-list li.col-head .col-size {
+  /* 给绝对定位的手柄做基准 */
   position: relative;
+}
+.file-list .col-resizer {
+  position: absolute;
+  /* 推到列外:列宽 -13px 是 gap(8px)+ 手柄半宽(5px),
+     让手柄中心落在"大小列右边界"上 */
+  right: -13px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 10px;
+  height: 20px; /* 比列头文字高一点,好点中 */
+  cursor: col-resize;
+  z-index: 2;
 }
 /* 分隔线常驻显示,鼠标移上去变成蓝色。
    之前只在 hover 时显形,结果界面上完全看不出哪里能拖 ——
@@ -1207,8 +1224,8 @@ ul {
 .file-list .col-resizer::after {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 2px;
+  bottom: 2px;
   left: 50%;
   width: 1.5px;
   margin-left: -0.75px;
@@ -1224,11 +1241,6 @@ ul {
   /* 悬停时线加粗一点,更好点中 */
   width: 2px;
   margin-left: -1px;
-}
-/* 大小列文字是右对齐的,手柄要放到文字左边,否则会跑到列外 */
-.file-list .col-size .col-resizer {
-  margin-left: -12px;
-  margin-right: 4px;
 }
 /* 拖动期间:整个窗口保持 col-resize 光标,并禁止选中文字。
    否则鼠标移出列头后光标会跳回箭头,手感很割裂。 */
