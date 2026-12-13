@@ -47,7 +47,11 @@ const emit = defineEmits(['toggle', 'open'])
 
 <style scoped>
 .node {
-  display: flex;
+  /* 用 inline-flex 而不是 flex:
+     div 是块级元素,默认占满父容器整行宽,悬停高亮就会横贯整个侧边栏。
+     inline-flex 让宽度收缩到内容大小,高亮只包住"箭头 + 名字"这一段,
+     和 Windows 资源管理器的行为一致。 */
+  display: inline-flex;
   align-items: center;
   gap: 2px;
   white-space: nowrap;
@@ -56,15 +60,17 @@ const emit = defineEmits(['toggle', 'open'])
      而且双击进入目录时会触发浏览器的选词,所以这里必须单独关掉 */
   user-select: none;
   -webkit-user-select: none;
-  /* 悬停高亮。
-     全局的 li:hover 只给 li 上色,而节点的 div 铺满整行、把 li 的背景盖住了,
-     所以高亮必须画在 .node 自己身上。
-     这里用圆角和内缩,让它看起来像"一行被选中",而不是把整行涂满。 */
-  margin: 0 4px 0 2px;
-  padding: 1px 6px 1px 2px;
+  /* 悬停高亮。高亮画在 .node 自己身上:
+     全局的 li:hover 只给 li 上色,节点的 div 会把 li 的背景盖住。
+     圆角 + 内边距让它看起来像一块"药丸"标签,而不是一条通栏色带。 */
+  margin: 0 4px 1px 2px;
+  padding: 1px 8px 1px 3px;
   border-radius: 3px;
   cursor: pointer;
   transition: background-color 0.08s ease;
+  /* 内边距要算在宽度里,否则收缩后名字可能被截断 */
+  box-sizing: border-box;
+  max-width: calc(100% - 6px);
 }
 .node:hover {
   background: var(--bg-hover);

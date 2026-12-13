@@ -578,7 +578,7 @@ const revealPath = async path => {
         </div>
 
         <template v-if="!sidebarCollapsed">
-          <ul @contextmenu.self="onTreeBlankContextMenu">
+          <ul class="tree-list" @contextmenu.self="onTreeBlankContextMenu">
             <li v-for="drive in drives" :key="drive.path">
               <TreeNode
                 :node="drive"
@@ -1065,38 +1065,39 @@ ul {
   margin: 0;
   padding: 0;
 }
-li {
+/* 这些规则只针对文件列表的行。
+   树的 li 是纯结构容器(里面再包 TreeNode),不能给它加内边距和光标,
+   否则每层缩进会额外多出 8px,而且鼠标在树里会变成手型。 */
+.file-list li {
   list-style: none;
   cursor: pointer;
   user-select: none;
   padding: 4px 8px;
 }
-li .icon {
+.file-list li .icon {
     vertical-align: middle;
     margin-right: 2px;
 }
-li:hover {
+/* 树的顶层 ul/li 只做结构,不要列表符号、不要内边距 */
+.tree-list,
+.tree-list > li {
+  list-style: none;
+}
+/* 文件列表的行悬停。
+   注意这里必须排除树的 li —— 树节点自己也包在 li 里,
+   如果全局给 li 上色,鼠标悬浮时整行都会被涂满,
+   看起来像"高亮命中了整个盘符",而不是只包住名字。 */
+.file-list li:hover {
   background: var(--bg-hover);
-}   
-li.selected {
+}
+/* 选中态同理,只作用于文件列表 */
+.file-list li.selected {
   background: var(--bg-selected);
 }
-li.selected:hover {
+.file-list li.selected:hover {
   background: var(--bg-selected);
 }
-/* 树的节点行:箭头和名字平分点击区域,互不干扰 */
-.node {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  white-space: nowrap;
-}
-.node .arrow {
-  width: 12px;
-  display: inline-block;
-  color: var(--text-dim);
-}
-.node span.active {
-  background: var(--bg-selected);
-}
+/* 注意:树的 .node / .arrow 样式全部在 TreeNode.vue 的 scoped 块里。
+   这里曾经也有一份旧的,会和组件里的冲突(比如 display 被覆盖成 flex,
+   导致悬停高亮横贯整行)。已删除,不要在 App.vue 里重复定义。 */
 </style>

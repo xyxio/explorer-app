@@ -147,6 +147,8 @@ if (existsSync(treePath)) {
     check('名字 span 不再单独上色', !/span\.active/.test(treeSrc))
     // 当前目录悬停时要保持选中色，不能被 hover 覆盖
     check('当前目录悬停保持选中色', /\.node\.current:hover\s*\{[\s\S]{0,80}background:\s*var\(--bg-selected\)/.test(treeSrc))
+    // 必须是 inline-flex：div 默认占满整行，悬停高亮会横贯整个侧边栏
+    check('节点用 inline-flex 收缩宽度', /\.node\s*\{[\s\S]{0,200}display:\s*inline-flex/.test(treeSrc))
 }
 
 // ===== ⑥ 文件操作：名称校验与重名生成 =====
@@ -274,6 +276,18 @@ const findFreeName = async (dir, name, existing) => {
     // 强调色和选中色不能混用（之前 .path-text:hover 误用了 --bg-selected 当文字色）
     check('有独立的 --accent 强调色', /--accent:\s*#/.test(appSrc))
     check('路径栏悬停用 accent 不是 bg-selected', /\.path-text:hover\s*\{[\s\S]{0,200}var\(--accent\)/.test(appSrc))
+
+    // App.vue 里不能有全局的 li:hover / li { } 规则。
+    // 树的节点也包在 li 里，全局给 li 上色会让悬停时整行被涂满，
+    // 看起来像"高亮命中了整个盘符" —— 这个 bug 实际发生过。
+    const globalLiHover = /^li:hover\s*\{/m.test(appSrc)
+    check('没有全局 li:hover', !globalLiHover, globalLiHover ? '会让树节点悬停时整行高亮' : '')
+    const globalLiBase = /^li\s*\{/m.test(appSrc)
+    check('没有全局 li 基础样式', !globalLiBase, globalLiBase ? '树的 li 会被加内边距/手型光标' : '')
+    // 文件列表的样式必须限定作用域
+    check('文件列表悬停限定在 .file-list', /\.file-list li:hover\s*\{/.test(appSrc))
+    // App.vue 不能重复定义 .node（会和 TreeNode.vue 的 scoped 样式冲突）
+    check('App.vue 不重复定义 .node', !/^\.node\s*\{/m.test(appSrc), /^\.node\s*\{/m.test(appSrc) ? '会和组件内样式打架' : '')
 
     // 组件必须被 import 且注册使用
     check('App.vue 引入了 Modal', appSrc.includes("from './Modal.vue'"))
