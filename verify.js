@@ -466,9 +466,13 @@ const findFreeName = async (dir, name, existing) => {
 
     // ===== ⑳ 工具栏精简 =====
     console.log('⑳ 工具栏精简')
-    // 上一级/刷新按钮已去掉（树能导航，右键菜单里有刷新）
+    // 上一级按钮已去掉（树里点父节点就能上去）
     check('工具栏没有上一级按钮', !appSrc.includes('>上一级</button>'))
     check('工具栏没有刷新按钮', !appSrc.includes('>刷新</button>'))
+    // 刷新菜单项也去掉了：各种操作后目录本来就会自动重读，手动刷新是多余的
+    check('右键菜单没有刷新项', !appSrc.includes("key: 'refresh'"))
+    // 但"操作后自动重读目录"这套机制必须保留 —— 去掉的只是手动刷新入口
+    check('操作后仍自动刷新目录', appSrc.includes('refreshAfterChange'))
     // 列宽拖拽功能已整体回退，恢复成固定的三列布局。
     // 拖拽在真实鼠标下始终不可用（多轮排查未定位到根因），先撤掉保证可用性。
     check('列宽是固定值', appSrc.includes('grid-template-columns: 1fr 90px 130px'))

@@ -425,9 +425,7 @@ const onBlankContextMenu = (e) => {
     { key: 'new-folder', label: '新建文件夹' },
     { key: 'new-file', label: '新建文件' },
     { separator: true },
-    { key: 'paste', label: '粘贴', disabled: clipboard.value.paths.length === 0 },
-    { separator: true },
-    { key: 'refresh', label: '刷新' }
+    { key: 'paste', label: '粘贴', disabled: clipboard.value.paths.length === 0 }
   ]
   menuShow.value = true
 }
@@ -461,7 +459,6 @@ const onMenuSelect = (key) => {
     case 'new-folder': return askCreate('folder')
     case 'new-file': return askCreate('file')
     case 'paste': return doPaste()
-    case 'refresh': return loadDir()
     // 自定义排序下的单项挪动
     case 'move-up': return moveItem(item, -1)
     case 'move-down': return moveItem(item, 1)
