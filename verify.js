@@ -149,6 +149,17 @@ if (existsSync(treePath)) {
     check('当前目录悬停保持选中色', /\.node\.current:hover\s*\{[\s\S]{0,80}background:\s*var\(--bg-selected\)/.test(treeSrc))
     // 必须是 inline-flex：div 默认占满整行，悬停高亮会横贯整个侧边栏
     check('节点用 inline-flex 收缩宽度', /\.node\s*\{[\s\S]{0,200}display:\s*inline-flex/.test(treeSrc))
+
+    // ===== 盘符图标 =====
+    // 盘符根用硬盘 SVG，其余节点用文件夹 emoji
+    check('能识别盘符根节点', /const isDrive = computed\(\(\) => \/\^\[A-Za-z\]:\\\\\$\/\.test/.test(treeSrc))
+    check('盘符用 SVG 图标', treeSrc.includes('class="drive-icon"') && treeSrc.includes('<svg'))
+    check('盘符图标继承文字色', treeSrc.includes('fill="currentColor"'))
+    check('非盘符仍用文件夹图标', treeSrc.includes('class="folder-icon"'))
+    // 图标宽度必须统一，否则盘符行和文件夹行文字左边会错位
+    check('盘符图标宽度统一', /\.drive-icon\s*\{[\s\S]{0,200}width:\s*16px/.test(treeSrc))
+    check('文件夹图标宽度统一', /\.folder-icon\s*\{[\s\S]{0,200}width:\s*16px/.test(treeSrc))
+    check('图标与文字垂直居中', /\.label\s*\{[\s\S]{0,150}align-items:\s*center/.test(treeSrc))
 }
 
 // ===== ⑥ 文件操作：名称校验与重名生成 =====

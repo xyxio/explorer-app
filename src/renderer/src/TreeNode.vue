@@ -1,7 +1,9 @@
 <script setup>
 // 树节点组件。它自己渲染自己孩子,这就是"递归组件"的全部含义。
 // 注意:组件名必须和文件名一致(TreeNode.vue),Vue 才能自动认得自己
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   node: { type: Object, required: true }, // 当前节点:{ name, path }
   depth: { type: Number, default: 0 }, // 层级,目前只用来做缩进
   currentPath: { type: String, default: '' }, // 当前目录,用来高亮
@@ -10,6 +12,12 @@ defineProps({
 })
 // 事件必须往上传,子组件不自己动状态。invalid=false 让它算进父组件的监听
 const emit = defineEmits(['toggle', 'open'])
+
+// 判断是不是盘符根节点。
+// 盘符根的特征:路径形如 "D:\",即"单个字母 + 冒号 + 反斜杠",且只有这两段。
+// 用路径判断而不是靠父组件传标记:树里只有盘符是这种形式,
+// 子目录最短也是 "D:\xxx",不会误判。
+const isDrive = computed(() => /^[A-Za-z]:\\$/.test(props.node.path))
 </script>
 
 <template>
@@ -25,8 +33,40 @@ const emit = defineEmits(['toggle', 'open'])
     <!-- 名字只管进入目录。
          当前目录的高亮已经画在 .node 上了,这里不再单独上色,
          否则会出现"整行灰底 + 名字再叠一层"的双重背景 -->
-    <span @click.stop="emit('open', node)">
-      📁 {{ node.name }}
+    <span class="label" @click.stop="emit('open', node)">
+      <!-- 盘符用 SVG 画的硬盘图标,和文件夹区分开。
+           用 SVG 而不是 emoji:emoji 的字形由系统字体决定,
+           不同机器上形状/颜色都不一样,而且没法跟随主题变色。
+           fill="currentColor" 让它自动继承文字颜色,深浅主题都能适配。 -->
+      <svg
+        v-if="isDrive"
+        class="drive-icon"
+        viewBox="0 0 16 16"
+        width="16"
+        height="16"
+        aria-hidden="true"
+      >
+        <!-- 硬盘主体。viewBox 16x16 里尽量画满,看起来才不像个小方块。
+             形状:一个上边略窄的梯形,模拟"立着的硬盘"的透视感 -->
+        <path
+          d="M3 4.5h10a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"
+          fill="currentColor"
+        />
+        <!-- 顶面高光:上沿一条浅色带,让平面色块有厚度。
+             用 --bg 反色不合适,这里直接叠加半透明白 ——
+             深色主题下白色高光更明显,浅色主题下叠在灰底上也自然 -->
+        <path
+          d="M3 4.5h10a1 1 0 0 1 1 1v1.2H2V5.5a1 1 0 0 1 1-1z"
+          fill="currentColor"
+          opacity="0.45"
+        />
+        <!-- 中间的盘片缝:一条横线,把它和普通方块区分开 -->
+        <rect x="4" y="8.1" width="8" height="0.9" fill="var(--bg)" opacity="0.55" />
+        <!-- 右下角状态灯 -->
+        <circle cx="11.4" cy="10.4" r="0.85" fill="var(--bg)" opacity="0.85" />
+      </svg>
+      <span v-else class="folder-icon">📁</span>
+      {{ node.name }}
     </span>
   </div>
   <!-- 展开了才渲染下一层,下一层又调用自己 -->
@@ -112,6 +152,36 @@ const emit = defineEmits(['toggle', 'open'])
 .node > span {
   user-select: none;
   -webkit-user-select: none;
+}
+/* 名字这一块(图标 + 文字)统一垂直居中对齐。
+   盘符是 SVG、文件夹是 emoji,两者基线不同,不对齐会一高一低 */
+.node .label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+/* 盘符的硬盘图标。
+   颜色继承文字色(currentColor),所以深色主题下自动变亮,不用单独适配。
+   宽度写死 16px 和 emoji 占位一致,避免盘符行和文件夹行左右错位 */
+.node .drive-icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  /* 用 --arrow 而不是 --text-dim:前者是专门为"要在背景上看清"调过的灰,
+     深浅主题下都有足够对比度。--text-dim 在深色背景上偏暗,图标会糊成一团 */
+  color: var(--arrow);
+}
+.node.current .drive-icon {
+  color: var(--text);
+}
+/* 文件夹 emoji 也统一宽度,保证两行文字左边对齐 */
+.node .folder-icon {
+  flex-shrink: 0;
+  width: 16px;
+  display: inline-block;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1;
 }
 /* 去掉浏览器给 ul/li 的默认圆点。树是自定义结构,不需要列表符号 */
 .children {
