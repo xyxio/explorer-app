@@ -494,17 +494,36 @@ const findFreeName = async (dir, name, existing) => {
     check('至少保留一套方案', appSrc.includes('至少要保留一套排序方案'))
     // 新建方案要把当前排序复制过去当起点。
     // 注意要深拷贝：schemeOrders 是 Vue 响应式代理，直接过 IPC 会克隆失败
-    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain\)/.test(appSrc))
+    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain, \{ \.\.\.showFlags\.value \}\)/.test(appSrc))
     check('过 IPC 前先深拷贝', appSrc.includes('JSON.parse(JSON.stringify(schemeOrders.value'))
     // 一个方案都没有时自动建"默认"，免得界面空白
-    check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {}, {})"))
+    check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {}, {}, {})"))
     // 工具栏上是方案切换器，不是原来的排序方式切换
     check('工具栏有方案切换器', appSrc.includes('class="scheme-switch"'))
     check('方案按钮渲染方案列表', /v-for="name in schemeList"/.test(appSrc))
     check('方案按钮有选中态', appSrc.includes('active: name === schemeName'))
     check('有新建方案按钮', appSrc.includes('class="scheme-add"'))
     check('有删除方案按钮', appSrc.includes('class="scheme-del"'))
-    check('有打开目录按钮', appSrc.includes('class="scheme-dir"'))
+    check('目录按钮已移除', !appSrc.includes('class="scheme-dir"'))
+
+    // ===== ㉗ 隐藏文件显示开关 =====
+    console.log('㉗ 隐藏文件显示开关')
+    check('有开关状态', appSrc.includes('const showFlags = ref({ hidden: false, system: false, dot: false })'))
+    check('有三类开关按钮', appSrc.includes('class="show-switch"') && appSrc.includes('class="show-btn"'))
+    check('开关传进 readDir', /readDir\(path, \{[\s\S]{0,200}hidden: showFlags\.value\.hidden/.test(appSrc))
+    check('有切换函数', appSrc.includes('const toggleShow ='))
+    // 亮蓝填充 = 正在显示
+    check('开关高亮样式', /\.show-btn\.active[\s\S]{0,200}background: var\(--accent\)/.test(appSrc))
+    check('开关和方案按钮同风格', /\.show-switch[\s\S]{0,300}background: var\(--bg-hover\)/.test(appSrc))
+    // 主进程按三类分别过滤
+    check('主进程识别 Hidden', mainSrc.includes('FileAttributes]::Hidden'))
+    check('主进程识别 System', mainSrc.includes('FileAttributes]::System'))
+    check('三类独立开关', mainSrc.includes('if (rec?.hidden && !opt.hidden)') && mainSrc.includes('if (rec?.system && !opt.system)') && mainSrc.includes('!opt.dot'))
+    // 开关状态跟着方案存
+    check('开关存入方案', mainSrc.includes('show: show || {}'))
+    check('读方案带出开关', mainSrc.includes('data.orders, groups, show'))
+    check('开关读到内存', appSrc.includes('showFlags.value = {'))
+
     check('旧的排序切换按钮已移除', !appSrc.includes('class="sort-switch"') && !appSrc.includes('class="sort-btn"'))
 
     // ===== ㉕ 分组 =====
@@ -600,9 +619,9 @@ const findFreeName = async (dir, name, existing) => {
     check('强制 UTF8 输出（中文名不乱码）', mainSrc.includes('[Console]::OutputEncoding'))
     check('PowerShell 不弹黑框', mainSrc.includes('windowsHide: true'))
     check('PowerShell 有超时保护', /execFileAsync[\s\S]{0,600}timeout:/.test(mainSrc))
-    check('PowerShell 失败时降级不报错', /catch\s*\{\s*\n\s*\/\/[\s\S]{0,300}return new Set\(\)/.test(mainSrc))
+    check('PowerShell 失败时降级不报错', /catch[\s\S]{0,400}return new Map\(\)/.test(mainSrc))
     check('过滤点开头的名字', mainSrc.includes("startsWith('.')"))
-    check('read-dir 里应用了过滤', /hiddenNames\.has\(item\.name\)/.test(mainSrc))
+    check('read-dir 里按类别过滤', mainSrc.includes('hiddenNames.get(item.name)'))
     // 不能用 mode 判断（会失效）
     check('没有误用 mode 判断隐藏', !/mode\s*&\s*0o[24]/.test(mainSrc))
 

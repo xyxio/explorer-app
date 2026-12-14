@@ -45,7 +45,11 @@ const getIcon = (filePath, isDirectory) => {
 // 出错时不吞错:让 rejected Promise 原样传到渲染进程,由界面决定怎么显示。
 // 界面需要的是"读失败了"和"为什么",主进程不替它做决定。
 // 注:getMeta / getHiddenNames 定义在下面,这里是运行时才调用的,不影响
-ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动给的事件对象参数,dirPath在调用时自己传入
+// show: 三类隐藏文件各自要不要显示,由界面上那排开关传进来
+//   { hidden: 显示带 Hidden 属性的, system: 显示带 System 属性的, dot: 显示点开头的 }
+// 不传就全隐藏,和以前的行为一致
+ipcMain.handle('read-dir',async (e,dirPath,show) =>{ // 首参数e是Electron自动给的事件对象参数,dirPath在调用时自己传入
+    const opt = show || {}
     const entries = await readdir(dirPath,{withFileTypes:true}) // with带上,FileTypes表示文件类型
     // 隐藏项的名字先批量查出来(一次 PowerShell 调用),再和条目一起处理
     const [hiddenNames, items] = await Promise.all([
@@ -65,10 +69,18 @@ ipcMain.handle('read-dir',async (e,dirPath) =>{ // 首参数e是Electron自动�
             }
         }))
     ])
-    // 过滤隐藏项:Windows 的 Hidden/System 属性,以及点开头的名字
-    const visible = items.filter(item =>
-        !hiddenNames.has(item.name) && !item.name.startsWith('.')
-    )
+    // 三类隐藏项分别按开关过滤:
+    //   1. Windows 的 Hidden 属性(attrib +H)
+    //   2. Windows 的 System 属性(attrib +S)
+    //   3. 点开头的名字(.git / .gitignore 这种跨平台约定)
+    // 三个开关独立,想看哪类就打开哪类
+    const visible = items.filter(item => {
+        const rec = hiddenNames.get(item.name)
+        if (rec?.hidden && !opt.hidden) return false
+        if (rec?.system && !opt.system) return false
+        if (item.name.startsWith('.') && !opt.dot) return false
+        return true
+    })
     return visible.sort((a,b) => {
         if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1: 1
         return a.name.localeCompare(b.name,'zh-CN')
@@ -124,7 +136,10 @@ const getHiddenNames = async (dirPath) => {
         '  $a = [System.IO.File]::GetAttributes($p)',
         '  $h = ($a -band [System.IO.FileAttributes]::Hidden) -ne 0',
         '  $s = ($a -band [System.IO.FileAttributes]::System) -ne 0',
-        '  if ($h -or $s) { [System.IO.Path]::GetFileName($p) }',
+        // 输出 "H|名字" 或 "S|名字",两者都有就输出两行 ——
+        // 界面要按类别分别开关,不能只给一个"是隐藏"的布尔值
+        '  if ($h) { "H|" + [System.IO.Path]::GetFileName($p) }',
+        '  if ($s) { "S|" + [System.IO.Path]::GetFileName($p) }',
         '}'
     ].join('\n')
 
@@ -138,13 +153,23 @@ const getHiddenNames = async (dirPath) => {
             encoding: 'utf8',
             timeout: 10000 // 超过 10 秒放弃,不让界面卡死
         })
-        return new Set(
-            stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-        )
+        // 聚合成 Map<名字, {hidden, system}>
+        const out = new Map()
+        for (const line of stdout.split(/\r?\n/)) {
+            const t = line.trim()
+            if (!t || t.length < 3 || t[1] !== '|') continue
+            const kind = t[0]
+            const name = t.slice(2)
+            const rec = out.get(name) || { hidden: false, system: false }
+            if (kind === 'H') rec.hidden = true
+            else if (kind === 'S') rec.system = true
+            out.set(name, rec)
+        }
+        return out
     } catch {
         // PowerShell 调用失败(被策略禁止、超时等)=> 退化成"没有隐藏项",
         // 宁可多显示几个文件,也不要因为过滤失败导致整个目录读不出来
-        return new Set()
+        return new Map()
     }
 }
 
@@ -390,11 +415,12 @@ ipcMain.handle('orders-read', async (e, name) => {
         const data = JSON.parse(raw)
         // 防御:orders 必须是普通对象,不是的话当空处理
         if (!data || typeof data !== 'object' || !data.orders || typeof data.orders !== 'object') {
-            return { version: 1, name, orders: {}, groups: {} }
+            return { version: 1, name, orders: {}, groups: {}, show: {} }
         }
         // groups 也要带出来。老方案文件没有这个字段,给个空对象兜底
         const groups = data.groups && typeof data.groups === 'object' ? data.groups : {}
-        return { version: data.version || 1, name, orders: data.orders, groups }
+        const show = data.show && typeof data.show === 'object' ? data.show : {}
+        return { version: data.version || 1, name, orders: data.orders, groups, show }
     } catch (err) {
         if (err.code === 'ENOENT') return null // 文件不在,是正常情况
         throw err
@@ -402,12 +428,12 @@ ipcMain.handle('orders-read', async (e, name) => {
 })
 
 // 写一套方案。先写临时文件再改名,避免写到一半断电留下半个 json
-ipcMain.handle('orders-write', async (e, name, orders, groups) => {
+ipcMain.handle('orders-write', async (e, name, orders, groups, show) => {
     if (!SCHEME_RE.test(name)) throw new Error('EINVAL: 方案名不合法')
     await ensureOrdersDir()
     const file = join(ORDERS_DIR, `${name}.json`)
     const tmp = file + '.tmp'
-    const data = { version: 1, name, orders, groups: groups || {} }
+    const data = { version: 1, name, orders, groups: groups || {}, show: show || {} }
     await writeFile(tmp, JSON.stringify(data, null, 2), 'utf8')
     await rename(tmp, file)
 })

@@ -36,14 +36,35 @@ const explainError = (e, path) => {
   return `读取失败:${path}(${e?.message || e})`
 }
 
+// ===== 隐藏文件显示开关 =====
+// 三类隐藏项各自独立控制,默认都关(保持"只看到普通文件"的清爽视图)。
+// 全局生效而不是按文件夹记:用户想"我现在要看看隐藏的东西",
+// 这个意图和具体在哪个目录没关系。
+const showFlags = ref({ hidden: false, system: false, dot: false })
+
 // 统一的"带错误处理的读目录",失败时返回 null 并设置错误条
 const readDirSafe = async path => {
   try {
-    return await window.api.readDir(path)
+    // 把三个开关一起传过去,由主进程按类别过滤
+    return await window.api.readDir(path, {
+      hidden: showFlags.value.hidden,
+      system: showFlags.value.system,
+      dot: showFlags.value.dot
+    })
   } catch (e) {
     errorMsg.value = explainError(e, path)
     return null
   }
+}
+
+// 切换某一类隐藏项的显示,然后重读当前目录
+const toggleShow = async (kind) => {
+  showFlags.value = { ...showFlags.value, [kind]: !showFlags.value[kind] }
+  // 开关状态跟着方案存,下次打开还是这个样子
+  saveScheme()
+  // 树里缓存的是过滤后的子项,开关变了要清掉重新读,否则树和列表对不上
+  treeOf.value = {}
+  await loadDir()
 }
 
 // "此电脑"是个虚拟目录,没有真实路径。
@@ -66,7 +87,8 @@ const sortMode = ref('custom')
 // 方案数据结构:
 //   { version, name,
 //     orders: { "D:\\DSH": ["备份", "笔记软件", ...] },
-//     groups: { "D:\\DSH": [ { id, name, color, items: [...] } ] } }
+//     groups: { "D:\\DSH": [ { id, name, color, items: [...] } ] },
+//     show: { hidden, system, dot } }
 // 键是文件夹完整路径,值是名字数组。存名字不存完整路径:更短、更好读,
 // 文件夹整个改名/挪走时顺序虽然对不上,但不会串到别的目录去。
 const schemeList = ref([]) // 所有可用方案名
@@ -97,7 +119,8 @@ const saveScheme = async () => {
     // 同 newScheme:响应式代理不能直接过 IPC,先转成普通对象
     const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
     const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-    await window.api.ordersWrite(schemeName.value, orders, groups)
+    const show = { ...showFlags.value }
+    await window.api.ordersWrite(schemeName.value, orders, groups, show)
   } catch (e) {
     errorMsg.value = `保存排序失败:${explainError(e)}`
   }
@@ -133,12 +156,20 @@ const loadScheme = async (name) => {
         if (list.length) gclean[k] = list
       }
       schemeGroups.value = gclean
+      // 显示开关:老方案文件没有这个字段,全部当 false(全隐藏)
+      const sh = data.show && typeof data.show === 'object' ? data.show : {}
+      showFlags.value = {
+        hidden: sh.hidden === true,
+        system: sh.system === true,
+        dot: sh.dot === true
+      }
     }
     schemeName.value = name
   } catch (e) {
     errorMsg.value = `读取排序方案失败:${explainError(e)}`
     schemeOrders.value = {}
     schemeGroups.value = {}
+    showFlags.value = { hidden: false, system: false, dot: false }
     schemeName.value = name
   }
 }
@@ -151,7 +182,7 @@ const refreshSchemes = async (prefer) => {
     // 一个都没有时建一个"默认"空方案,免得界面上一片空白
     if (names.length === 0) {
       schemeList.value = ['默认']
-      await window.api.ordersWrite('默认', {}, {})
+      await window.api.ordersWrite('默认', {}, {}, {})
       await loadScheme('默认')
       return
     }
@@ -188,7 +219,7 @@ const newScheme = () => {
       // 直接塞进 IPC 会在结构化克隆那一步失败(代理对象不能跨进程传)。
       const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
       const gplain = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-      await window.api.ordersWrite(n, plain, gplain)
+      await window.api.ordersWrite(n, plain, gplain, { ...showFlags.value })
       await refreshSchemes(n)
     } catch (e) {
       errorMsg.value = `新建方案失败:${explainError(e)}`
@@ -1482,8 +1513,36 @@ const revealPath = async path => {
             >
               －
             </button>
-            <button type="button" class="scheme-dir" title="打开排序文件所在目录" @click="openOrdersDir">
-              目录
+          </div>
+          <!-- 隐藏文件开关:三类各一个按钮,亮蓝 = 显示,暗色 = 隐藏。
+               风格和左边的方案按钮统一,这样工具栏看起来是一整排控件。 -->
+          <div class="show-switch" v-if="displayItems.length || showFlags.hidden || showFlags.system || showFlags.dot">
+            <button
+              type="button"
+              class="show-btn"
+              :class="{ active: showFlags.hidden }"
+              title="显示带隐藏属性（Hidden）的文件"
+              @click="toggleShow('hidden')"
+            >
+              隐藏
+            </button>
+            <button
+              type="button"
+              class="show-btn"
+              :class="{ active: showFlags.system }"
+              title="显示带系统属性（System）的文件,如 desktop.ini"
+              @click="toggleShow('system')"
+            >
+              系统
+            </button>
+            <button
+              type="button"
+              class="show-btn"
+              :class="{ active: showFlags.dot }"
+              title="显示以点开头的文件,如 .gitignore"
+              @click="toggleShow('dot')"
+            >
+              点文件
             </button>
           </div>
           <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
@@ -1837,10 +1896,9 @@ button:disabled {
   font-weight: 600;
   cursor: default;
 }
-/* 新建/删除/打开目录这几个小方按钮 */
+/* 新建/删除方案这两个小方按钮 */
 .scheme-add,
-.scheme-del,
-.scheme-dir {
+.scheme-del {
   flex-shrink: 0;
   padding: 3px 8px;
   border: 1px solid var(--border);
@@ -1853,14 +1911,48 @@ button:disabled {
   cursor: pointer;
 }
 .scheme-add:hover,
-.scheme-del:hover:not(:disabled),
-.scheme-dir:hover {
+.scheme-del:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--text-dim);
 }
 .scheme-del:disabled {
   color: var(--text-dim);
   cursor: default;
+}
+/* ===== 隐藏文件开关 ===== */
+/* 和方案切换器同一套视觉:分段控件 + 一个高亮块。
+   亮蓝(accent 实心)= 这类文件正在显示,暗色 = 隐藏。 */
+.show-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  margin-left: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-hover);
+  flex-shrink: 0;
+}
+.show-btn {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.show-btn:hover:not(.active) {
+  background: var(--bg);
+  border-color: var(--text-dim);
+  color: var(--text);
+}
+.show-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
 }
 /* 列表容器:包住 ul 和下方空白区,框选在这一层起。
    position: relative 只是给框选矩形做参照,矩形本身是 fixed 的 */

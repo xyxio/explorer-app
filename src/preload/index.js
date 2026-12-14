@@ -8,7 +8,8 @@ import {contextBridge,ipcRenderer} from 'electron'
 contextBridge.exposeInMainWorld('api',{
     // 用法详解: window.api.readDir => 接收路径,用ipcRenderer.invoke转发给主进程,请求主进程注册的'read-dir服务' => 最终异步返回invoke的结果即Promise
     // 渲染进程调用暴露名时传 dirPath,preload转发给主进程的对应服务,第二个参数是传参
-    readDir: (dirPath) => ipcRenderer.invoke('read-dir',dirPath),
+    // show: 三类隐藏文件各自是否显示 { hidden, system, dot }
+    readDir: (dirPath, show) => ipcRenderer.invoke('read-dir',dirPath,show),
     getParentPath: (dirPath) => ipcRenderer.invoke('parent-path',dirPath), 
     openFile: (filePath) => ipcRenderer.invoke('open-file',filePath),
     // 枚举本机所有可用盘符,无参数
@@ -33,7 +34,7 @@ contextBridge.exposeInMainWorld('api',{
     // 一个 json 一套方案,存在项目目录的 orders/ 下
     ordersList: () => ipcRenderer.invoke('orders-list'),
     ordersRead: (name) => ipcRenderer.invoke('orders-read', name),
-    ordersWrite: (name, orders, groups) => ipcRenderer.invoke('orders-write', name, orders, groups),
+    ordersWrite: (name, orders, groups, show) => ipcRenderer.invoke('orders-write', name, orders, groups, show),
     ordersDelete: (name) => ipcRenderer.invoke('orders-delete', name),
     ordersOpenDir: () => ipcRenderer.invoke('orders-open-dir')
 })
