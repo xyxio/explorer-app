@@ -523,6 +523,7 @@ const findFreeName = async (dir, name, existing) => {
     check('多属性文件用或逻辑', mainSrc.includes('if (isHidden && opt.hidden) return true') && mainSrc.includes('if (isSystem && opt.system) return true'))
     check('不属于任何隐藏类的直接显示', mainSrc.includes('if (!isHidden && !isSystem && !isDot) return true'))
     check('按钮文案是隐藏文件', appSrc.includes('隐藏文件'))
+    check('按钮文案是系统文件', appSrc.includes('系统文件'))
     // 开关状态跟着方案存
     check('开关存入方案', mainSrc.includes('show: show || {}'))
     check('读方案带出开关', mainSrc.includes('data.orders, groups, show'))

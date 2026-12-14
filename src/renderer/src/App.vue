@@ -1533,7 +1533,7 @@ const revealPath = async path => {
               title="显示带系统属性（System）的文件,如 desktop.ini"
               @click="toggleShow('system')"
             >
-              系统
+              系统文件
             </button>
             <button
               type="button"
