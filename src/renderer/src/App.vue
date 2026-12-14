@@ -537,38 +537,25 @@ const ensureOrderBaseline = () => {
 
 // ===== 排列模式 =====
 // 进入后可以按住文件拖动改变位置,松手插入。
-// 为什么做成"模式"而不是随时可拖:普通浏览时用户可能会误碰,
-// 而拖拽一旦触发就会改变排序数据,撤销不回来。模式开关给了一道闸。
+// 拖拽手柄:每个文件项/组头右边有一个小抓手(⋮⋮)。
+// 按住它拖才调整顺序 —— 不靠"模式开关"区分,靠"按在哪"区分:
+// 普通点击行是选中/打开,按在手柄上才是拖。这样不用记"先进入排列模式"。
 //
 // 拖动的是什么:
 //   - 散项           -> 拖它自己
-//   - 组成员         -> 拖整个组(整组一起动,组不能拆开)
+//   - 组成员/组头    -> 拖整个组(整组一起动,组不能拆开)
 // 拖到哪:
 //   - 散项可以插到列表任意位置(但插不进组内部,那段是组的私有区间)
 //   - 组成员只能插到同一组内部的其他位置
-const arrangeMode = ref(false)
 
 // 当前正在拖的东西:{ type: 'item'|'group', name?, groupId? }
 const dragPayload = ref(null)
 // 插入线的位置:在哪个块前面插入。null 表示不在拖动
 const dropIndex = ref(null)
 
-const setArrangeMode = (v) => {
-  arrangeMode.value = v
-  if (!v) {
-    dragPayload.value = null
-    dropIndex.value = null
-  }
-  // 进排列模式时清掉选中,免得选中态和拖动态的视觉混在一起分不清
-  if (v) clearSelection()
-}
-
-// 某一项是不是"可拖"的(排列模式下才有意义)
-const canDrag = () => arrangeMode.value
-
-// 按下某一项:开始拖
-const onItemDragStart = (e, item) => {
-  if (!arrangeMode.value) return
+// 按下手柄:开始拖
+const onHandleDragStart = (e, item) => {
+  e.preventDefault()
   const g = groupOf(item)
   if (g) {
     dragPayload.value = { type: 'group', groupId: g.id, groupName: g.name }
@@ -674,8 +661,8 @@ const dropAt = (to) => {
 
 // 拖动中的 document 级监听(挂 window,拖出窗口边界也收得到)
 const onArrangeMove = (e) => {
-  if (!arrangeMode.value || !dragPayload.value || !dragStart.value) return
-  // 移动超过 4px 才算真的在拖,避免点一下就把顺序改了
+  if (!dragPayload.value || !dragStart.value) return
+  // 移动超过 4px 才算真的在拖,避免按一下就把顺序改了
   if (!dragStart.value.moved) {
     const dx = Math.abs(e.clientX - dragStart.value.x)
     const dy = Math.abs(e.clientY - dragStart.value.y)
@@ -688,7 +675,6 @@ const onArrangeMove = (e) => {
 }
 
 const onArrangeUp = () => {
-  if (!arrangeMode.value) return
   if (dragStart.value?.moved && dropIndex.value !== null) dropAt(dropIndex.value)
   dragPayload.value = null
   dragStart.value = null
@@ -1818,17 +1804,6 @@ const revealPath = async path => {
               ＋
             </button>
           </div>
-          <!-- 排列模式开关:进入后可以拖动文件改位置。
-               做成开关而不是"随时能拖":普通浏览时误碰会改掉排序,撤销不回来。 -->
-          <button
-            type="button"
-            class="arrange-toggle"
-            :class="{ active: arrangeMode }"
-            :title="arrangeMode ? '退出排列模式' : '进入排列模式:拖动文件调整顺序'"
-            @click="setArrangeMode(!arrangeMode)"
-          >
-            {{ arrangeMode ? '完成排列' : '排列' }}
-          </button>
           <!-- 隐藏文件开关:三类各一个按钮,亮蓝 = 显示,暗色 = 隐藏。
                风格和左边的方案按钮统一,这样工具栏看起来是一整排控件。 -->
           <div class="show-switch" v-if="displayItems.length || showFlags.hidden || showFlags.system || showFlags.dot">
@@ -1899,14 +1874,19 @@ const revealPath = async path => {
               >
                 <div
                   class="group-head"
-                  :class="{ 'drag-handle': arrangeMode }"
                   @contextmenu.prevent="onGroupContextMenu($event, block.group)"
-                  @mousedown="arrangeMode && onItemDragStart($event, block.items[0])"
                 >
                   <span class="group-name" :style="{ color: block.group.color }">
                     {{ block.group.name }}
                   </span>
                   <span class="group-count">{{ block.items.length }} 项</span>
+                  <!-- 拖拽手柄:按住它拖整个组。普通点击组头只是选中/右键,不会拖 -->
+                  <span
+                    class="drag-handle"
+                    title="拖动调整整个组的位置"
+                    @mousedown.stop.prevent="onHandleDragStart($event, block.items[0])"
+                    @click.stop
+                  >⋮⋮</span>
                 </div>
                 <div class="group-items">
                   <div
@@ -1914,11 +1894,10 @@ const revealPath = async path => {
                     :key="item.fullPath"
                     class="row"
                     :data-path="item.fullPath"
-                    :class="{ selected: selectedPaths.has(item.fullPath), 'drag-handle': arrangeMode }"
+                    :class="{ selected: selectedPaths.has(item.fullPath) }"
                     @click="selectItem(item, $event)"
                     @dblclick="openItem(item)"
                     @contextmenu="onItemContextMenu($event, item)"
-                    @mousedown="arrangeMode && onItemDragStart($event, item)"
                   >
                     <span class="col-name">
                       <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
@@ -1941,6 +1920,12 @@ const revealPath = async path => {
                       </svg>
                       <span v-else class="icon-emoji">{{ item.isDirectory ? '📁' : '📄' }}</span>
                       <span class="name-text">{{ item.name }}</span>
+                      <span
+                        class="drag-handle"
+                        title="拖动调整组内顺序"
+                        @mousedown.stop.prevent="onHandleDragStart($event, item)"
+                        @click.stop
+                      >⋮⋮</span>
                     </span>
                     <span class="col-size">{{ sizeLabel(item) }}</span>
                     <span class="col-time">{{ formatTime(item.mtime) }}</span>
@@ -1953,14 +1938,12 @@ const revealPath = async path => {
                 :data-path="block.item.fullPath"
                 :class="{
                   selected: selectedPaths.has(block.item.fullPath),
-                  dragging: dragPayload?.type === 'item' && dragPayload.name === block.item.name,
-                  'drag-handle': arrangeMode
+                  dragging: dragPayload?.type === 'item' && dragPayload.name === block.item.name
                 }"
                 :ref="bindBlock(bi)"
                 @click="selectItem(block.item, $event)"
                 @dblclick="openItem(block.item)"
                 @contextmenu="onItemContextMenu($event, block.item)"
-                @mousedown="arrangeMode && onItemDragStart($event, block.item)"
               >
                 <span class="col-name">
                   <img v-if="block.item.icon" :src="block.item.icon" width="16" height="16" class="icon" />
@@ -1981,6 +1964,12 @@ const revealPath = async path => {
                   </svg>
                   <span v-else class="icon-emoji">{{ block.item.isDirectory ? '📁' : '📄' }}</span>
                   <span class="name-text">{{ block.item.name }}</span>
+                  <span
+                    class="drag-handle"
+                    title="拖动调整顺序"
+                    @mousedown.stop.prevent="onHandleDragStart($event, block.item)"
+                    @click.stop
+                  >⋮⋮</span>
                 </span>
                 <span class="col-size">{{ sizeLabel(block.item) }}</span>
                 <span class="col-time">{{ formatTime(block.item.mtime) }}</span>
@@ -2318,30 +2307,44 @@ button:disabled {
   background: var(--bg-hover);
   border-color: var(--text-dim);
 }
-/* ===== 排列模式 ===== */
-/* 开关按钮。未进入时是普通描边,进入后强调色实心 */
-.arrange-toggle {
+/* ===== 拖拽手柄 ===== */
+/* 每行名称列右端一个小抓手(⋮⋮),按住它才能拖。
+   不靠"模式开关"区分,靠"按在哪"区分:普通点击行是选中/打开,
+   按在手柄上才是调整顺序。
+   默认隐藏(只占位不显示),鼠标悬停那一行才浮出来,静态列表更干净。 */
+.drag-handle {
   flex-shrink: 0;
-  padding: 3px 10px;
-  margin-left: 8px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: transparent;
+  width: 14px;
+  margin-left: 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: -1px;
+  text-align: center;
+  cursor: grab;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+/* 悬停到行上时手柄显现 */
+.file-list li:hover > .col-name > .drag-handle,
+.group-items .row:hover > .col-name > .drag-handle,
+.group-head:hover > .drag-handle {
+  opacity: 1;
+}
+.drag-handle:hover {
   color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
 }
-.arrange-toggle:hover:not(.active) {
-  background: var(--bg-hover);
-  border-color: var(--text-dim);
+.drag-handle:active {
+  cursor: grabbing;
 }
-.arrange-toggle.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
-  font-weight: 600;
+/* 组的成员是隐藏状态时手柄不占宽度,免得组头和组的行对不齐。
+   组头的手柄一直在(它本身就是组的拖拽点),所以单独给组头留位 */
+.group-head > .drag-handle {
+  opacity: 0;
+}
+.group-head:hover > .drag-handle {
+  opacity: 1;
 }
 /* 正在被拖的东西半透明,让用户知道"它正跟着鼠标" */
 .file-list li.dragging,
@@ -2920,19 +2923,6 @@ ul {
 .group-items .row.selected,
 .group-items .row.selected:hover {
   background: var(--bg-selected);
-}
-/* 排列模式下可拖的行/组头:抓取光标。
-   写在最后 —— .group-items .row 和 .file-list li 的 cursor: pointer 在前面,
-   同优先级时后定义的生效,所以要压住它们。 */
-.file-list li.drag-handle,
-.group-items .row.drag-handle,
-.group-head.drag-handle {
-  cursor: grab;
-}
-.file-list li.drag-handle:active,
-.group-items .row.drag-handle:active,
-.group-head.drag-handle:active {
-  cursor: grabbing;
 }
 .group-items .row .icon {
   vertical-align: middle;

@@ -456,7 +456,7 @@ const findFreeName = async (dir, name, existing) => {
     // 新项排在末尾，不能打乱已排好的顺序
     check('未记录项排到末尾', appSrc.includes('Number.MAX_SAFE_INTEGER'))
     // 名称排序下上移下移要置灰（顺序是算出来的，挪了没用）
-    check('有排列模式替代', appSrc.includes('const arrangeMode = ref(false)'))
+    check('没有排列模式残留', !appSrc.includes('arrangeMode'))
     check('右键菜单没有排序切换', !appSrc.includes("label: '名称排序'"))
     // 自定义排序是这个应用的立身之本，界面上不再提供"名称排序"入口
     check('没有名称排序按钮', !appSrc.includes('class="scheme-name"'))
@@ -598,11 +598,12 @@ const findFreeName = async (dir, name, existing) => {
 
     // ===== ㉘ 排列模式 =====
     console.log('㉘ 排列模式')
-    check('有排列模式状态', appSrc.includes('const arrangeMode = ref(false)'))
-    check('工具栏有排列开关', appSrc.includes('class="arrange-toggle"'))
-    check('开关有激活态', appSrc.includes("active: arrangeMode"))
+    // 排列模式改成拖拽手柄：不用切模式，按在手柄上就拖
+    check('有拖拽手柄拖动启动函数', appSrc.includes('const onHandleDragStart ='))
+    check('工具栏没有排列按钮', !appSrc.includes('class="arrange-toggle"'))
+    check('有拖拽手柄样式', /\.drag-handle[\s,{]/.test(appSrc))
     // 只有排列模式才能拖
-    check('拖动受模式控制', /@mousedown="arrangeMode && onItemDragStart/.test(appSrc))
+    check('手柄绑定拖动', appSrc.includes('@mousedown.stop.prevent="onHandleDragStart'))
     check('有拖动起点记录', appSrc.includes('const dragStart = ref(null)'))
     // 移动超过阈值才算拖，避免点一下就改顺序
     check('有拖动阈值', appSrc.includes('if (dx < 4 && dy < 4) return'))
@@ -624,7 +625,10 @@ const findFreeName = async (dir, name, existing) => {
     check('散项不能拖到自身前后', appSrc.includes('if (to === myBlockIdx || to === myBlockIdx + 1) return false'))
     // 拖动中的视觉
     check('拖动的项半透明', /\.dragging[\s\S]{0,120}opacity/.test(appSrc))
-    check('可拖时是抓取光标', appSrc.includes('cursor: grab'))
+    check('手柄是抓取光标', /\.drag-handle \{[\s\S]{0,300}cursor: grab/.test(appSrc))
+    // 手柄默认隐藏，悬停行才显现
+    check('手柄默认隐藏', /\.drag-handle \{[\s\S]{0,300}opacity: 0/.test(appSrc))
+    check('悬停行手柄显现', /:hover[\s\S]{0,60}> \.drag-handle[\s\S]{0,80}opacity: 1/.test(appSrc))
 
     // ===== ㉙ 组成员增删 =====
     console.log('㉙ 组成员增删')
