@@ -1524,7 +1524,7 @@ const revealPath = async path => {
               title="显示带隐藏属性（Hidden）的文件"
               @click="toggleShow('hidden')"
             >
-              隐藏
+              隐藏文件
             </button>
             <button
               type="button"

@@ -73,13 +73,24 @@ ipcMain.handle('read-dir',async (e,dirPath,show) =>{ // 首参数e是Electron自
     //   1. Windows 的 Hidden 属性(attrib +H)
     //   2. Windows 的 System 属性(attrib +S)
     //   3. 点开头的名字(.git / .gitignore 这种跨平台约定)
-    // 三个开关独立,想看哪类就打开哪类
+    //
+    // 注意这里用的是"或":一个文件同时有 Hidden 和 System 属性时
+    // (desktop.ini、pagefile.sys、System Volume Information 都是这样),
+    // 只要打开其中任意一个开关它就显示。
+    // 用"与"的话,开了"系统"却看不到 desktop.ini,很费解 ——
+    // 用户开某个开关的意图是"我要看这一类",不是"我要看恰好只属于这一类的"。
     const visible = items.filter(item => {
         const rec = hiddenNames.get(item.name)
-        if (rec?.hidden && !opt.hidden) return false
-        if (rec?.system && !opt.system) return false
-        if (item.name.startsWith('.') && !opt.dot) return false
-        return true
+        const isHidden = rec?.hidden === true
+        const isSystem = rec?.system === true
+        const isDot = item.name.startsWith('.')
+        // 这条目压根不属于任何隐藏类别 => 一直显示
+        if (!isHidden && !isSystem && !isDot) return true
+        // 属于某一类 => 对应开关打开就显示
+        if (isHidden && opt.hidden) return true
+        if (isSystem && opt.system) return true
+        if (isDot && opt.dot) return true
+        return false
     })
     return visible.sort((a,b) => {
         if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1: 1

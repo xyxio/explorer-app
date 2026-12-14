@@ -518,7 +518,11 @@ const findFreeName = async (dir, name, existing) => {
     // 主进程按三类分别过滤
     check('主进程识别 Hidden', mainSrc.includes('FileAttributes]::Hidden'))
     check('主进程识别 System', mainSrc.includes('FileAttributes]::System'))
-    check('三类独立开关', mainSrc.includes('if (rec?.hidden && !opt.hidden)') && mainSrc.includes('if (rec?.system && !opt.system)') && mainSrc.includes('!opt.dot'))
+    // 多属性文件(desktop.ini 同时有 Hidden+System)用"或"判定：
+    // 开任意一个开关就显示，不是两个都开才显示
+    check('多属性文件用或逻辑', mainSrc.includes('if (isHidden && opt.hidden) return true') && mainSrc.includes('if (isSystem && opt.system) return true'))
+    check('不属于任何隐藏类的直接显示', mainSrc.includes('if (!isHidden && !isSystem && !isDot) return true'))
+    check('按钮文案是隐藏文件', appSrc.includes('隐藏文件'))
     // 开关状态跟着方案存
     check('开关存入方案', mainSrc.includes('show: show || {}'))
     check('读方案带出开关', mainSrc.includes('data.orders, groups, show'))
