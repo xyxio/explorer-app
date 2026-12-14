@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue' // ref盒子使Vue可以自动追踪变化
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue' // ref盒子使Vue可以自动追踪变化
 import TreeNode from './TreeNode.vue' // 目录树节点组件
 import Modal from './Modal.vue' // 通用模态框(替代原生 prompt/confirm,深色下不割裂)
 import ContextMenu from './ContextMenu.vue' // 右键菜单
@@ -902,6 +902,57 @@ const selectItem = (item, e) => {
 const selectedItems = computed(() =>
   displayItems.value.filter(x => selectedPaths.value.has(x.fullPath))
 )
+
+// ===== 右侧预览栏 =====
+// 选中"恰好一个文件夹"时,右边显示它里面有什么。
+// 选中文件或多选时隐藏 —— 文件没有"内部",多选也没什么可预览的,
+// 与其显示一堆信息不如让出空间。
+const previewItems = ref([]) // 预览文件夹里的条目
+const previewLoading = ref(false)
+const previewError = ref('')
+
+// 当前要预览的项:只有一个选中项、而且是文件夹,才给值
+const previewTarget = computed(() => {
+  if (selectedPaths.value.size !== 1) return null
+  const one = selectedItems.value[0]
+  if (!one || !one.isDirectory) return null
+  return one
+})
+
+// 选中项变了就重新读预览目录。
+// 用 watch 而不是在 selectItem 里调:框选、Ctrl 点击、右键选中
+// 都会改 selectedPaths,统一在这里响应最省事。
+watch(
+  () => previewTarget.value?.fullPath,
+  async (p) => {
+    previewError.value = ''
+    if (!p) {
+      previewItems.value = []
+      return
+    }
+    previewLoading.value = true
+    try {
+      // 预览用和主列表一样的过滤开关,免得两边显示的东西对不上
+      const list = await window.api.readDir(p, {
+        hidden: showFlags.value.hidden,
+        system: showFlags.value.system,
+        dot: showFlags.value.dot
+      })
+      // 异步回来时选中项可能已经换了,确认还是同一个才写入
+      if (previewTarget.value?.fullPath === p) previewItems.value = list || []
+    } catch {
+      // 预览失败不弹错误条 —— 它只是个辅助信息,不值得打断用户
+      if (previewTarget.value?.fullPath === p) {
+        previewItems.value = []
+        previewError.value = '读不到这个文件夹'
+      }
+    } finally {
+      if (previewTarget.value?.fullPath === p) previewLoading.value = false
+    }
+  }
+)
+
+// 预览列表只显示名字和图标就够,不需要大小/时间那些列
 
 // ===== 框选 =====
 // 在列表空白处按下左键拖拽,画一个矩形,和矩形相交的项就选中。
@@ -1879,6 +1930,10 @@ const revealPath = async path => {
         </div>
 
         <p v-if="!isLoading && displayItems.length === 0">当前文件夹是空的</p>
+        <!-- 列表 + 预览的横向容器。
+             不能直接改 .list 的方向 —— 它里面还有 path-bar 和 toolbar,
+             全改成 row 会把那两样也挤到一行去。 -->
+        <div class="list-row">
         <!-- 列表容器:框选要在这一层起(mousedown),因为它包住了 ul 和下方的空白区。
              空白处右键 => 针对当前目录的操作;点空白 => 清空选中。
              列头那一行也能右键 —— 列表填满时下面没有空白可点。 -->
@@ -1999,6 +2054,46 @@ const revealPath = async path => {
           <div v-if="dropLineStyle" class="drop-line" :style="dropLineStyle"></div>
           <!-- 列表区域大片空白也要能右键,所以给 ul 加一个撑满高度的容器 -->
           <div class="blank-filler" @contextmenu.prevent="onBlankContextMenu"></div>
+        </div>
+
+        <!-- 右侧预览栏:选中"恰好一个文件夹"时显示它里面有什么。
+             选中文件或多选时不显示,让出空间。 -->
+        <aside v-if="previewTarget" class="preview">
+          <div class="preview-head">
+            <span class="preview-title" :title="previewTarget.fullPath">{{ previewTarget.name }}</span>
+            <span class="preview-count">
+              {{ previewLoading ? '…' : previewError ? '' : previewItems.length + ' 项' }}
+            </span>
+          </div>
+          <div v-if="previewLoading" class="preview-tip">读取中…</div>
+          <div v-else-if="previewError" class="preview-tip">{{ previewError }}</div>
+          <div v-else-if="previewItems.length === 0" class="preview-tip">文件夹是空的</div>
+          <ul v-else class="preview-list">
+            <li v-for="it in previewItems" :key="it.fullPath" class="preview-item">
+              <img v-if="it.icon" :src="it.icon" width="16" height="16" class="icon" />
+              <svg
+                v-else-if="isDrivePath(it.fullPath)"
+                class="icon-drive"
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                aria-hidden="true"
+              >
+                <path
+                  d="M3 4.5h10a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"
+                  fill="currentColor"
+                />
+                <rect x="4" y="8.1" width="8" height="0.9" fill="var(--bg)" opacity="0.55" />
+                <circle cx="11.4" cy="10.4" r="0.85" fill="var(--bg)" opacity="0.85" />
+              </svg>
+              <span v-else class="icon-emoji">{{ it.isDirectory ? '📁' : '📄' }}</span>
+              <span class="preview-name" :title="it.name">{{ it.name }}</span>
+              <span v-if="it.isDirectory && it.childCount != null" class="preview-meta">
+                {{ it.childCount }} 项
+              </span>
+            </li>
+          </ul>
+        </aside>
         </div>
       </div>
     </div>
@@ -2481,9 +2576,105 @@ button:disabled {
   /* 不让子元素被拉伸成整行宽(否则按钮会横贯整个窗口) */
   align-items: flex-start;
 }
+/* 列表 + 预览的横向容器。
+   .list 本身保持纵向 —— 它里面还有 path-bar 和 toolbar,
+   直接改 .list 的方向会把那两样也挤到一行去(踩过)。 */
+.list-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
 /* 列表本身要占满宽度,只有工具栏保持内容宽度 */
 .list > ul {
   width: 100%;
+}
+
+/* ===== 右侧预览栏 ===== */
+.preview {
+  flex-shrink: 0;
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.preview-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.preview-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.preview-count {
+  font-size: 11px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.preview-tip {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.preview-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+}
+.preview-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+.preview-item:hover {
+  background: var(--bg-selected);
+}
+.preview-item .icon-emoji,
+.preview-item .icon-drive {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--arrow);
+}
+.preview-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-meta {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-dim);
 }
 
 /* ===== 路径栏 ===== */

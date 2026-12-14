@@ -620,6 +620,42 @@ const findFreeName = async (dir, name, existing) => {
     check('拖动的项半透明', /\.dragging[\s\S]{0,120}opacity/.test(appSrc))
     check('可拖时是抓取光标', appSrc.includes('cursor: grab'))
 
+    // ===== ㉙ 组成员增删 =====
+    console.log('㉙ 组成员增删')
+    check('有加入分组函数', appSrc.includes('const addToGroup ='))
+    check('有移出分组函数', appSrc.includes('const removeFromGroup ='))
+    check('多选有加入分组入口', appSrc.includes("key: 'add-to-group'"))
+    check('组成员有移出入口', appSrc.includes("key: 'remove-from-group'"))
+    // 加入分组时列出现有组，key 是动态的 pick-group:<id>
+    check('有选组二级菜单', appSrc.includes('const openAddToGroupMenu ='))
+    check('选组 key 前缀', appSrc.includes("key: `pick-group:${g.id}`"))
+    check('菜单分派识别前缀', appSrc.includes("key.startsWith('pick-group:')"))
+    // 一个名字不能同时属于两个组
+    check('加入时从旧组摘掉', /g\.id === targetGroup\.id \? g : \{ \.\.\.g, items: g\.items\.filter/.test(appSrc))
+    // 新成员追加到组末尾
+    check('新成员追加到末尾', appSrc.includes('items: [...g.items, ...toAdd]'))
+    // 组空了自己消失
+    check('空组自动删除', appSrc.includes('.filter(g => g.items.length > 0)'))
+
+    // ===== ㉚ 右侧预览栏 =====
+    console.log('㉚ 右侧预览栏')
+    check('有预览目标计算', appSrc.includes('const previewTarget = computed('))
+    // 只在"恰好一个文件夹"时显示
+    check('多选时不预览', appSrc.includes('selectedPaths.value.size !== 1'))
+    check('文件不预览', appSrc.includes('if (!one || !one.isDirectory) return null'))
+    check('选中变化触发重读', appSrc.includes('watch(') && appSrc.includes('previewTarget.value?.fullPath'))
+    // 预览用和主列表一样的过滤开关
+    check('预览尊重过滤开关', /readDir\(p, \{[\s\S]{0,200}hidden: showFlags\.value\.hidden/.test(appSrc))
+    // 异步回来要确认选中项没变
+    check('异步结果校验目标', appSrc.includes('previewTarget.value?.fullPath === p'))
+    check('有预览栏元素', appSrc.includes('class="preview"'))
+    check('预览栏有样式', /\.preview[\s,{]/.test(appSrc))
+    // 预览栏出现时布局改成横排
+    // 横向容器单独一层 —— 不能改 .list 的方向，它里面还有 path-bar 和 toolbar
+    check('有横向容器', appSrc.includes('class="list-row"'))
+    check('横向容器横排', /\.list-row[\s\S]{0,150}flex-direction: row/.test(appSrc))
+    check('.list 保持纵向', /\.list \{[\s\S]{0,200}flex-direction: column/.test(appSrc))
+
     // 校验不通过不关框
     check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))
     check('校验提示显示在框内', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('class="hint"'))
