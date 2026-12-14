@@ -46,6 +46,12 @@ const readDirSafe = async path => {
   }
 }
 
+// "此电脑"是个虚拟目录,没有真实路径。
+// 用一个不可能出现在文件系统里的标记当它的路径,判断时认这个标记。
+// 界面上的表现:点它 -> 右侧列表列出所有盘符,双击盘符进去。
+const COMPUTER = '::computer'
+const isComputer = (p) => p === COMPUTER
+
 // ===== 排序 =====
 // 排序方式现在只有 'custom' 一种 —— 自定义排序是这个应用的立身之本,
 // 界面上不再提供切换(原来的"名称"按钮已去掉)。
@@ -57,23 +63,41 @@ const sortMode = ref('custom')
 // 为什么不放浏览器的本地存储:那是跟着窗口用户目录走的,清缓存/换机器/重装就没了,
 // 而且只能存一套。放项目目录里,备份项目就等于备份了排序,还能同时留多套。
 //
-// 方案数据结构:{ version, name, orders: { "D:\\DSH": ["备份", "笔记软件", ...] } }
+// 方案数据结构:
+//   { version, name,
+//     orders: { "D:\\DSH": ["备份", "笔记软件", ...] },
+//     groups: { "D:\\DSH": [ { id, name, color, items: [...] } ] } }
 // 键是文件夹完整路径,值是名字数组。存名字不存完整路径:更短、更好读,
 // 文件夹整个改名/挪走时顺序虽然对不上,但不会串到别的目录去。
 const schemeList = ref([]) // 所有可用方案名
 const schemeName = ref('默认') // 当前用的方案名
 const schemeOrders = ref({}) // 当前方案的 { 文件夹路径: [名字...] }
+const schemeGroups = ref({}) // 当前方案的 { 文件夹路径: [{id,name,color,items}] }
 
 // 当前文件夹的自定义顺序数组(没有就是空数组)
 const currentOrder = computed(() => schemeOrders.value[currentPath.value] || [])
+// 当前文件夹的分组数组
+const currentGroups = computed(() => schemeGroups.value[currentPath.value] || [])
+
+// 分组配色。建组时自动挑一个没被占用的,挑完了再循环。
+// 挑色偏中高亮度:深色主题下要看得清,浅色主题下也不扎眼。
+const GROUP_COLORS = ['#4a9eff', '#4ec9b0', '#d7a040', '#c586c0', '#e06c75', '#5fb3d4']
+
+// 选一个当前文件夹还没用过的颜色
+const pickGroupColor = () => {
+  const used = new Set(currentGroups.value.map(g => g.color))
+  const free = GROUP_COLORS.find(c => !used.has(c))
+  return free || GROUP_COLORS[currentGroups.value.length % GROUP_COLORS.length]
+}
 
 // 保存当前方案到磁盘。写文件是异步的,这里不等结果 —— 排版操作要即时反馈,
 // 等磁盘 IO 会让按钮卡一下。写失败由主进程抛错,界面上提示一下即可。
 const saveScheme = async () => {
   try {
     // 同 newScheme:响应式代理不能直接过 IPC,先转成普通对象
-    const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
-    await window.api.ordersWrite(schemeName.value, plain)
+    const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
+    const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
+    await window.api.ordersWrite(schemeName.value, orders, groups)
   } catch (e) {
     errorMsg.value = `保存排序失败:${explainError(e)}`
   }
@@ -86,6 +110,7 @@ const loadScheme = async (name) => {
     if (data === null) {
       // 文件不在了(被手动删了/改名了)。当成空方案,不报错
       schemeOrders.value = {}
+      schemeGroups.value = {}
     } else {
       // 防御:值必须是字符串数组
       const clean = {}
@@ -93,11 +118,27 @@ const loadScheme = async (name) => {
         if (Array.isArray(v)) clean[k] = v.filter(x => typeof x === 'string')
       }
       schemeOrders.value = clean
+      // 分组同样要防坏数据:必须是数组,每项要有 id/name/items
+      const gclean = {}
+      for (const [k, v] of Object.entries(data.groups || {})) {
+        if (!Array.isArray(v)) continue
+        const list = v
+          .filter(g => g && typeof g === 'object' && typeof g.name === 'string')
+          .map((g, i) => ({
+            id: typeof g.id === 'string' ? g.id : `g${i}`,
+            name: g.name,
+            color: typeof g.color === 'string' ? g.color : GROUP_COLORS[i % GROUP_COLORS.length],
+            items: Array.isArray(g.items) ? g.items.filter(x => typeof x === 'string') : []
+          }))
+        if (list.length) gclean[k] = list
+      }
+      schemeGroups.value = gclean
     }
     schemeName.value = name
   } catch (e) {
     errorMsg.value = `读取排序方案失败:${explainError(e)}`
     schemeOrders.value = {}
+    schemeGroups.value = {}
     schemeName.value = name
   }
 }
@@ -110,7 +151,7 @@ const refreshSchemes = async (prefer) => {
     // 一个都没有时建一个"默认"空方案,免得界面上一片空白
     if (names.length === 0) {
       schemeList.value = ['默认']
-      await window.api.ordersWrite('默认', {})
+      await window.api.ordersWrite('默认', {}, {})
       await loadScheme('默认')
       return
     }
@@ -146,7 +187,8 @@ const newScheme = () => {
       // 必须用 JSON 深拷贝转成普通对象再发:schemeOrders 是 Vue 的响应式代理,
       // 直接塞进 IPC 会在结构化克隆那一步失败(代理对象不能跨进程传)。
       const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
-      await window.api.ordersWrite(n, plain)
+      const gplain = JSON.parse(JSON.stringify(schemeGroups.value || {}))
+      await window.api.ordersWrite(n, plain, gplain)
       await refreshSchemes(n)
     } catch (e) {
       errorMsg.value = `新建方案失败:${explainError(e)}`
@@ -205,6 +247,149 @@ const syncOrderFromDisplay = () => {
   saveScheme()
 }
 
+// ===== 分组 =====
+// 一组是一批项目共享同一个排序位置:它们在顺序数组里连续排列,
+// 组在列表里显示成一个带颜色的框,框头是组名。
+//
+// 项目属于哪个组,靠名字查:
+const groupOfName = computed(() => {
+  const map = new Map()
+  for (const g of currentGroups.value) for (const n of g.items) map.set(n, g)
+  return map
+})
+
+// 某一项属于哪个组(没有就是 undefined)
+const groupOf = (item) => groupOfName.value.get(item.name)
+
+// 把扁平列表切成一串"渲染块",给模板用。
+// 每块要么是一个组(连续的几项 + 组名 + 颜色),要么是单个散项。
+// 为什么不在模板里直接判断"上一项是不是同组":模板里做这种状态记忆
+// 很难写清楚,先算好再渲染更直白。
+const displayBlocks = computed(() => {
+  const list = displayItems.value
+  const blocks = []
+  let i = 0
+  while (i < list.length) {
+    const g = groupOf(list[i])
+    if (!g) {
+      blocks.push({ type: 'item', item: list[i] })
+      i++
+      continue
+    }
+    // 连续的同一组的项合成一块
+    const items = []
+    while (i < list.length && groupOf(list[i])?.id === g.id) {
+      items.push(list[i])
+      i++
+    }
+    blocks.push({ type: 'group', group: g, items })
+  }
+  return blocks
+})
+
+
+// 写分组到当前方案并落盘
+const setGroups = (list) => {
+  schemeGroups.value = { ...schemeGroups.value, [currentPath.value]: list }
+  saveScheme()
+}
+
+// 把选中的项归为一组。
+// 位置取选中项在当前顺序里的最小下标 —— 组插到"最先出现的那项"的位置,
+// 用户的直觉是"我框中的那块地方变成一个组",不是跳到列表末尾去。
+const makeGroup = (name) => {
+  const picked = selectedItems.value
+  if (picked.length === 0) return
+  const n = (name || '').trim()
+  if (!n) return
+
+  // 排序基线先落一份,否则后面算位置时 currentOrder 是空的
+  if (currentOrder.value.length === 0) syncOrderFromDisplay()
+
+  const names = picked.map(x => x.name)
+  const order = currentOrder.value.slice()
+  // 找到选中项里在顺序中最靠前的那个下标
+  let pos = order.length
+  for (const nm of names) {
+    const i = order.indexOf(nm)
+    if (i >= 0 && i < pos) pos = i
+  }
+
+  // 把这些名字从原位置摘掉,再整体插到 pos 处 —— 组内保持原有的相对顺序
+  const rest = order.filter(x => !names.includes(x))
+  const inOrder = order.filter(x => names.includes(x))
+  const insertAt = Math.min(pos, rest.length)
+  rest.splice(insertAt, 0, ...inOrder)
+
+  // 新组:同一批名字不能同时属于两个组,先把它从旧组里摘掉
+  const cleaned = currentGroups.value.map(g => ({
+    ...g,
+    items: g.items.filter(x => !names.includes(x))
+  })).filter(g => g.items.length > 0)
+
+  const group = {
+    id: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    name: n,
+    color: pickGroupColor(),
+    items: inOrder
+  }
+
+  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: rest }
+  setGroups([...cleaned, group])
+}
+
+// 解散一个组:组成员留在原地,只是不再归组
+const ungroup = (group) => {
+  setGroups(currentGroups.value.filter(g => g.id !== group.id))
+}
+
+// 给组改名
+const renameGroup = (group) => {
+  askInput('新的组名', group.name, (val) => {
+    const n = (val || '').trim()
+    if (!n) return
+    setGroups(currentGroups.value.map(g => (g.id === group.id ? { ...g, name: n } : g)))
+  })
+}
+
+// 给组换颜色。点一下就换到下一个,不用选色器 —— 颜色只是视觉区分,不值得为它开弹框
+const cycleGroupColor = (group) => {
+  const i = GROUP_COLORS.indexOf(group.color)
+  const next = GROUP_COLORS[(i + 1) % GROUP_COLORS.length]
+  setGroups(currentGroups.value.map(g => (g.id === group.id ? { ...g, color: next } : g)))
+}
+
+// 把一个组整体上移/下移一格 —— 组的"排序位置"就是这么调的。
+// 做法:在顺序数组里找到组占的连续区间,和相邻的非本组项换一块。
+const moveGroup = (group, dir) => {
+  const order = currentOrder.value.slice()
+  const idxs = group.items.map(n => order.indexOf(n)).filter(i => i >= 0)
+  if (idxs.length === 0) return
+  const lo = Math.min(...idxs)
+  const hi = Math.max(...idxs)
+  const members = order.slice(lo, hi + 1)
+
+  if (dir < 0) {
+    // 往上:找 lo 之前第一个不属于本组的项,把组插到它前面
+    if (lo === 0) return
+    // 往前找一段连续的非组项
+    let start = lo - 1
+    while (start > 0 && members.includes(order[start - 1])) start--
+    const block = order.slice(start, lo)
+    order.splice(start, lo - start + members.length, ...members, ...block)
+  } else {
+    // 往下:找 hi 之后第一个不属于本组的项,把组插到它后面
+    if (hi === order.length - 1) return
+    let end = hi + 1
+    while (end < order.length - 1 && members.includes(order[end + 1])) end++
+    const block = order.slice(hi + 1, end + 1)
+    order.splice(lo, end - lo + 1, ...block, ...members)
+  }
+
+  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: order }
+  saveScheme()
+}
+
 // 进了某个文件夹,如果它还没有自定义顺序,就把当前顺序记下来当基线
 const ensureOrderBaseline = () => {
   if (currentOrder.value.length > 0) return
@@ -233,12 +418,38 @@ const drives = ref([]) // 本机所有盘符(树的最顶层),来自主进程 li
 const treeOf = ref({}) // 已展开节点的子项,键是目录完整路径。没展开的路径这里就没有记录
 const expandedSet = ref(new Set()) // 记录哪些节点是展开的,用 Set 判断"在不在"比数组快
 
+// 树的根节点:此电脑
+const computerNode = { path: COMPUTER, name: '此电脑', isDirectory: true }
+// 它的子项就是盘符。TreeNode 里 childrenOf(path) 取子项,
+// 所以这里单独给一个函数,盘符直接从 drives 里取,不用走主进程读目录。
+const computerChildrenOf = (path) =>
+  isComputer(path) ? drives.value.map(d => ({ ...d, depth: 1 })) : childrenOf(path)
+// 展开/收起"此电脑":它没有真实的目录可读,只是控制盘符显不显示
+const toggleComputer = (path) => {
+  const next = new Set(expandedSet.value)
+  if (next.has(path)) next.delete(path)
+  else next.add(path)
+  expandedSet.value = next
+}
+
 // 加载目录(target指的是完整路径)
 const loadDir = async target => {
   if (target) currentPath.value = target // 如果用户点击了新路径(target),将'当前路径'的值更新为新路径(target)
   errorMsg.value = '' // 每次主动切换目录先清掉上一条错误
   isLoading.value = true
   try {
+    // "此电脑"没有真实目录可读,直接把盘符列表当内容。
+    // 用和 read-dir 返回一样的结构(isDirectory/name/mtime),列表渲染不用分支。
+    if (isComputer(currentPath.value)) {
+      items.value = drives.value.map(d => ({
+        fullPath: d.path,
+        name: d.name || d.path,
+        isDirectory: true,
+        size: null,
+        mtime: null
+      }))
+      return
+    }
     const list = await readDirSafe(currentPath.value)
     items.value = list || [] // 读失败就清空列表,而不是留着上一个目录的内容骗人
     if (list) await revealPath(currentPath.value) // 读成功了才同步树;失败了树保持原样
@@ -253,6 +464,12 @@ const loadDir = async target => {
 // 界面上的"上一级"按钮已经去掉了(树里点父节点就能上去),这个函数保留着,
 // 方便以后加键盘快捷键(比如 Backspace 或 Alt+↑)时直接复用。
 const goUp = async () => {
+  // 盘符根的上一级是"此电脑"
+  if (isRoot()) {
+    await loadDir(COMPUTER)
+    return
+  }
+  if (isComputer(currentPath.value)) return // 已经在最顶上了
   currentPath.value = await window.api.getParentPath(currentPath.value) // 将'当前路径'的值更新为返回上一级后的路径
   await loadDir() // 重新读列表 + 同步树
 }
@@ -341,7 +558,7 @@ const applyMarquee = () => {
   if (box.right - box.left < 3 && box.bottom - box.top < 3) return
 
   const next = new Set(marqueeBase.value)
-  const rows = listEl.value.querySelectorAll('.file-list li[data-path]')
+  const rows = listEl.value.querySelectorAll('.file-list li[data-path], .file-list .row[data-path]')
   for (const li of rows) {
     if (rectsIntersect(li.getBoundingClientRect(), box)) next.add(li.dataset.path)
   }
@@ -429,6 +646,11 @@ const formatTime = ms => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+// 列表里某个图标槽位该用什么。
+// 盘符和普通文件夹在列表里都显示成文件夹,但"此电脑"下面那些盘符
+// 用硬盘图标更贴切 —— 和左边的树保持一致。
+const isDrivePath = (p) => /^[A-Za-z]:\\$/.test(p || '')
+
 // 文件夹显示子项数量,文件显示大小
 const sizeLabel = item => {
   if (item.isDirectory) {
@@ -450,6 +672,8 @@ const sizeLabel = item => {
 const pathSegments = computed(() => {
   const full = currentPath.value
   if (!full) return []
+  // "此电脑"是虚拟目录,没有真实路径,地址栏只显示一段
+  if (isComputer(full)) return [{ label: '此电脑', path: COMPUTER }]
   // 统一成正斜杠再切,Windows 两种都认,这样切分逻辑不用关心用户怎么输入的
   const norm = full.replace(/\//g, '\\')
   const parts = norm.split('\\').filter(Boolean) // 去掉空串(根目录后面的那个反斜杠会产生空串)
@@ -608,6 +832,7 @@ const runOp = async (action, fn) => {
 const menuShow = ref(false)
 const menuPos = ref({ x: 0, y: 0 })
 const menuTarget = ref(null) // 右键点中的项,null 表示点的是空白(针对当前目录)
+const groupTarget = ref(null) // 右键时涉及的组,菜单里点"改名/换色/解散"靠它找
 
 // 当前目录的项(点空白时用)
 const menuItems = ref([])
@@ -626,24 +851,38 @@ const onItemContextMenu = (e, item) => {
   menuPos.value = { x: e.clientX, y: e.clientY }
 
   const picked = selectedItems.value
-  // 选中多个时只给批量操作。单文件才有的动作(打开/重命名/上移下移)对多选没意义,
-  // 留着反而会让人误点
+  // 选中的这些项是不是已经全在同一个组里 —— 是的话给"改名/换色/解散"
+  const groupsOfPicked = picked.map(x => groupOf(x)).filter(Boolean)
+  const sameGroup =
+    groupsOfPicked.length === picked.length && new Set(groupsOfPicked.map(g => g.id)).size === 1
+      ? groupsOfPicked[0]
+      : null
+
+  // 选中多个时走批量菜单。单文件才有的动作(打开/重命名/上移下移)对多选没意义
   if (picked.length > 1) {
     const n = picked.length
     menuItems.value = [
+      // 分组:框选/多选的主要用途之一,放最上面
+      sameGroup
+        ? { key: 'group-menu', label: `组「${sameGroup.name}」…` }
+        : { key: 'make-group', label: `把选中的 ${n} 项归为一组…` },
+      { separator: true },
       { key: 'copy-many', label: `复制这 ${n} 项` },
       { key: 'cut-many', label: `剪切这 ${n} 项` },
       { separator: true },
       { key: 'trash-many', label: `删除这 ${n} 项(到回收站)`, danger: true }
     ]
+    // 记一下当前操作的是哪个组,菜单项被点时靠它找
+    groupTarget.value = sameGroup
     menuShow.value = true
     return
   }
 
-  // 自定义排序下才给"上移/下移":名称排序的顺序是算出来的,挪了也不会生效
+  // 单选:如果是组成员,也给组相关操作
+  const g = groupOf(item)
   const idx = displayItems.value.findIndex(x => x.fullPath === item.fullPath)
   const isCustom = sortMode.value === 'custom'
-  menuItems.value = [
+  const base = [
     { key: 'open', label: item.isDirectory ? '打开' : '用默认程序打开' },
     { separator: true },
     // 已经在第一项/最后一项时置灰,点了也没用
@@ -656,6 +895,15 @@ const onItemContextMenu = (e, item) => {
     { separator: true },
     { key: 'trash', label: '删除(到回收站)', danger: true }
   ]
+  if (g) {
+    // 组成员额外给一组操作,放在最前面显眼处
+    base.unshift(
+      { key: 'group-menu', label: `组「${g.name}」…` },
+      { separator: true }
+    )
+  }
+  groupTarget.value = g || null
+  menuItems.value = base
   menuShow.value = true
 }
 
@@ -713,10 +961,48 @@ const onMenuSelect = (key) => {
     // 自定义排序下的单项挪动
     case 'move-up': return moveItem(item, -1)
     case 'move-down': return moveItem(item, 1)
+    // 分组
+    case 'make-group':
+      return askInput('给这一组起个名字', '新分组', (val) => {
+        makeGroup(val)
+        // 建完顺手选中整组,让人一眼看到"这一坨现在是一组了"
+        const g = currentGroups.value[currentGroups.value.length - 1]
+        if (g) {
+          const paths = displayItems.value
+            .filter(x => g.items.includes(x.name))
+            .map(x => x.fullPath)
+          selectedPaths.value = new Set(paths)
+        }
+      })
+    // 组菜单:点进来后再给一层选择,免得主菜单太长
+    case 'group-menu':
+      return openGroupSubMenu()
+    case 'group-rename': return renameGroup(groupTarget.value)
+    case 'group-color': return cycleGroupColor(groupTarget.value)
+    case 'group-up': return moveGroup(groupTarget.value, -1)
+    case 'group-down': return moveGroup(groupTarget.value, 1)
+    case 'group-ungroup': return ungroup(groupTarget.value)
     // 树的操作不针对某一项,所以不看 menuTarget
     case 'tree-collapse': return collapseAll()
     case 'tree-expand': return expandAll()
   }
+}
+
+// 点"组「xxx」…"后弹出的二级菜单:改名 / 换色 / 整组上移下移 / 解散
+const openGroupSubMenu = () => {
+  const g = groupTarget.value
+  if (!g) return
+  menuItems.value = [
+    { key: 'group-rename', label: '改组名…' },
+    { key: 'group-color', label: '换个颜色' },
+    { separator: true },
+    { key: 'group-up', label: '整组上移' },
+    { key: 'group-down', label: '整组下移' },
+    { separator: true },
+    { key: 'group-ungroup', label: '解散这个组', danger: true }
+  ]
+  // 菜单已经关了,重新打开在同一位置
+  menuShow.value = true
 }
 
 // ---- 应用内剪贴板 ----
@@ -914,6 +1200,11 @@ const childrenOf = path => treeOf.value[path] || []
 // 注意:readDir 返回的字段叫 fullPath,而树节点统一用 path(盘符也是 path),
 // 所以在这里做一次归一化,后面的树代码只认 path
 const loadChildren = async path => {
+  // "此电脑"没有真实目录,子项就是盘符,直接从 drives 里给
+  if (isComputer(path)) {
+    treeOf.value[path] = drives.value.map(d => ({ ...d, depth: 1 }))
+    return
+  }
   const list = await readDirSafe(path)
   // 读不到(没权限/不存在)就当作没有子项,树照样能继续点,不抛错把整棵树带崩
   treeOf.value[path] = (list || [])
@@ -923,6 +1214,11 @@ const loadChildren = async path => {
 
 // 点展开/折叠箭头
 const toggleNode = async path => {
+  // "此电脑"的展开不涉及读盘,单独处理
+  if (isComputer(path)) {
+    toggleComputer(path)
+    return
+  }
   // Set 不是响应式的"增删即触发更新"类型,所以每次都要整份换新,否则界面不会刷新
   const next = new Set(expandedSet.value)
   if (next.has(path)) {
@@ -951,11 +1247,20 @@ onMounted(async () => {
   } catch (e) {
     errorMsg.value = '枚举盘符失败:' + (e?.message || e)
   }
+  // "此电脑"默认展开,这样一打开就能看到盘符,不用先点一下三角
+  await toggleNode(COMPUTER)
   loadDir()
 })
 
 // 让树自动展开到指定路径(当前路径在树里要能看到),逐级往下补子项
 const revealPath = async path => {
+  // "此电脑"是虚拟节点,只需要把它本身展开,不用去读任何目录
+  if (isComputer(path)) {
+    const s = new Set(expandedSet.value)
+    s.add(path)
+    expandedSet.value = s
+    return
+  }
   // 从盘符根往下拆:'D:\\DSH\\a' => 依次展开 'D:\\'、'D:\\DSH'
   let cursor = path
   const chain = []
@@ -966,6 +1271,8 @@ const revealPath = async path => {
     cursor = parent
   }
   const nextSet = new Set(expandedSet.value)
+  // 展开链上的每个目录时,"此电脑"也要展开 —— 否则盘符那一层不显示
+  nextSet.add(COMPUTER)
   for (const p of chain) {
     nextSet.add(p)
     if (!treeOf.value[p]) await loadChildren(p)
@@ -997,14 +1304,17 @@ const revealPath = async path => {
 
         <template v-if="!sidebarCollapsed">
           <ul class="tree-list" @contextmenu.self="onTreeBlankContextMenu">
-            <li v-for="drive in drives" :key="drive.path">
+            <!-- 最顶层是"此电脑":展开它就是所有盘符。
+                 盘符不再平铺在根上,这样层级和原生资源管理器一致,
+                 也方便以后往里加"文档/下载"这类固定位置。 -->
+            <li>
               <TreeNode
-                :node="drive"
+                :node="computerNode"
                 :depth="0"
                 :current-path="currentPath"
                 :is-expanded="isExpanded"
-                :children-of="childrenOf"
-                @toggle="toggleNode"
+                :children-of="computerChildrenOf"
+                @toggle="toggleComputer"
                 @open="openNode"
               />
             </li>
@@ -1114,24 +1424,89 @@ const revealPath = async path => {
               <span class="col-size">大小</span>
               <span class="col-time">修改时间</span>
             </li>
-            <!-- data-path 给框选用:框选时遍历这些 li 量位置 -->
-            <li
-              v-for="item in displayItems"
-              :key="item.fullPath"
-              :data-path="item.fullPath"
-              :class="{ selected: selectedPaths.has(item.fullPath) }"
-              @click="selectItem(item, $event)"
-              @dblclick="openItem(item)"
-              @contextmenu="onItemContextMenu($event, item)"
-            >
-              <span class="col-name">
-                <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
-                <span v-else class="icon-emoji">{{ item.isDirectory ? '📁' : '📄' }}</span>
-                <span class="name-text">{{ item.name }}</span>
-              </span>
-              <span class="col-size">{{ sizeLabel(item) }}</span>
-              <span class="col-time">{{ formatTime(item.mtime) }}</span>
-            </li>
+            <!-- data-path 给框选用:框选时遍历这些 li 量位置。
+                 列表按 displayBlocks 渲染:散项各自一个 li,
+                 同组的连续项包进一个 .group-box,框上带组名和颜色 -->
+            <template v-for="(block, bi) in displayBlocks" :key="bi">
+              <!-- 组:外层一圈彩色边框,顶部一条带组名的小标签 -->
+              <li v-if="block.type === 'group'" class="group-box" :style="{ borderColor: block.group.color }">
+                <div class="group-head">
+                  <span class="group-name" :style="{ color: block.group.color }">
+                    {{ block.group.name }}
+                  </span>
+                  <span class="group-count">{{ block.items.length }} 项</span>
+                </div>
+                <div class="group-items">
+                  <div
+                    v-for="item in block.items"
+                    :key="item.fullPath"
+                    class="row"
+                    :data-path="item.fullPath"
+                    :class="{ selected: selectedPaths.has(item.fullPath) }"
+                    @click="selectItem(item, $event)"
+                    @dblclick="openItem(item)"
+                    @contextmenu="onItemContextMenu($event, item)"
+                  >
+                    <span class="col-name">
+                      <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
+                      <!-- 盘符用和树里同款的硬盘小图标,不用 emoji:
+                           "🖴" 这种字形很多字体没有,会显示成豆腐块 -->
+                      <svg
+                        v-else-if="isDrivePath(item.fullPath)"
+                        class="icon-drive"
+                        viewBox="0 0 16 16"
+                        width="16"
+                        height="16"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3 4.5h10a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"
+                          fill="currentColor"
+                        />
+                        <rect x="4" y="8.1" width="8" height="0.9" fill="var(--bg)" opacity="0.55" />
+                        <circle cx="11.4" cy="10.4" r="0.85" fill="var(--bg)" opacity="0.85" />
+                      </svg>
+                      <span v-else class="icon-emoji">{{ item.isDirectory ? '📁' : '📄' }}</span>
+                      <span class="name-text">{{ item.name }}</span>
+                    </span>
+                    <span class="col-size">{{ sizeLabel(item) }}</span>
+                    <span class="col-time">{{ formatTime(item.mtime) }}</span>
+                  </div>
+                </div>
+              </li>
+              <!-- 散项 -->
+              <li
+                v-else
+                :data-path="block.item.fullPath"
+                :class="{ selected: selectedPaths.has(block.item.fullPath) }"
+                @click="selectItem(block.item, $event)"
+                @dblclick="openItem(block.item)"
+                @contextmenu="onItemContextMenu($event, block.item)"
+              >
+                <span class="col-name">
+                  <img v-if="block.item.icon" :src="block.item.icon" width="16" height="16" class="icon" />
+                  <svg
+                    v-else-if="isDrivePath(block.item.fullPath)"
+                    class="icon-drive"
+                    viewBox="0 0 16 16"
+                    width="16"
+                    height="16"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M3 4.5h10a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"
+                      fill="currentColor"
+                    />
+                    <rect x="4" y="8.1" width="8" height="0.9" fill="var(--bg)" opacity="0.55" />
+                    <circle cx="11.4" cy="10.4" r="0.85" fill="var(--bg)" opacity="0.85" />
+                  </svg>
+                  <span v-else class="icon-emoji">{{ block.item.isDirectory ? '📁' : '📄' }}</span>
+                  <span class="name-text">{{ block.item.name }}</span>
+                </span>
+                <span class="col-size">{{ sizeLabel(block.item) }}</span>
+                <span class="col-time">{{ formatTime(block.item.mtime) }}</span>
+              </li>
+            </template>
           </ul>
           <!-- 列表区域大片空白也要能右键,所以给 ul 加一个撑满高度的容器 -->
           <div class="blank-filler" @contextmenu.prevent="onBlankContextMenu"></div>
@@ -1695,6 +2070,14 @@ ul {
     vertical-align: middle;
     margin-right: 2px;
 }
+/* 列表里的盘符图标。尺寸和文件夹 emoji 一致,保证文字左边对得齐 */
+.file-list .icon-drive {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-right: 2px;
+  color: var(--arrow);
+}
 /* 树的顶层 ul/li 只做结构,不要列表符号、不要内边距 */
 .tree-list,
 .tree-list > li {
@@ -1718,4 +2101,70 @@ ul {
 /* 注意:树的 .node / .arrow 样式全部在 TreeNode.vue 的 scoped 块里。
    这里曾经也有一份旧的,会和组件里的冲突(比如 display 被覆盖成 flex,
    导致悬停高亮横贯整行)。已删除,不要在 App.vue 里重复定义。 */
+
+/* ===== 分组框 ===== */
+/* 一组是一个带颜色边框的块,顶部有组名。组内的行用 .row,
+   样式和普通 li 保持一致,这样组内组外的行看起来是同一套排版。 */
+.file-list li.group-box {
+  list-style: none;
+  cursor: default;
+  /* 必须覆盖掉 .file-list li 的 display: grid —— 组框是"容器里的容器",
+     里面要放组头 + 一列行,套在 grid 里会被压成三个列位那么宽。
+     这是这次分组功能里唯一一处和列表三列布局冲突的地方。 */
+  display: block;
+  grid-template-columns: none;
+  /* 组框本身不响应悬停高亮:鼠标划过组框空白处不该整块变灰 */
+  padding: 0;
+  margin: 2px 0 4px;
+  border: 1px solid;
+  border-radius: 4px;
+  /* 用半透明色做底色,深浅主题下都能让边框显得"圈住了一块区域" */
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  overflow: hidden;
+}
+.file-list li.group-box:hover {
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+/* 组头:一条比边框略深的色带,里面写组名和项数 */
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  user-select: none;
+}
+.group-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-count {
+  color: var(--text-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+/* 组内每一行,排版对齐普通 li */
+.group-items .row {
+  display: grid;
+  grid-template-columns: 1fr 90px 130px;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.group-items .row:hover {
+  background: var(--bg-hover);
+}
+.group-items .row.selected,
+.group-items .row.selected:hover {
+  background: var(--bg-selected);
+}
+.group-items .row .icon {
+  vertical-align: middle;
+  margin-right: 2px;
+}
 </style>

@@ -441,7 +441,7 @@ const findFreeName = async (dir, name, existing) => {
     // 默认就是自定义排序：这个应用的核心是"我的顺序我说了算"
     check('默认自定义排序', appSrc.includes("const sortMode = ref('custom')"))
     check('有 displayItems 计算属性', appSrc.includes('const displayItems = computed('))
-    check('列表用 displayItems 渲染', appSrc.includes('v-for="item in displayItems"'))
+    check('列表按 displayBlocks 渲染', appSrc.includes('v-for="(block, bi) in displayBlocks"'))
     check('有上移下移函数', appSrc.includes('const moveItem ='))
     // 第一次给某个文件夹排序时，把当前顺序记下来当起点，
     // 否则顺序是空的，用户一按上移会和"切换前的顺序"对不上
@@ -494,10 +494,10 @@ const findFreeName = async (dir, name, existing) => {
     check('至少保留一套方案', appSrc.includes('至少要保留一套排序方案'))
     // 新建方案要把当前排序复制过去当起点。
     // 注意要深拷贝：schemeOrders 是 Vue 响应式代理，直接过 IPC 会克隆失败
-    check('新建方案复制当前排序', /ordersWrite\(n, plain\)/.test(appSrc))
+    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain\)/.test(appSrc))
     check('过 IPC 前先深拷贝', appSrc.includes('JSON.parse(JSON.stringify(schemeOrders.value'))
     // 一个方案都没有时自动建"默认"，免得界面空白
-    check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {})"))
+    check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {}, {})"))
     // 工具栏上是方案切换器，不是原来的排序方式切换
     check('工具栏有方案切换器', appSrc.includes('class="scheme-switch"'))
     check('方案按钮渲染方案列表', /v-for="name in schemeList"/.test(appSrc))
@@ -506,6 +506,51 @@ const findFreeName = async (dir, name, existing) => {
     check('有删除方案按钮', appSrc.includes('class="scheme-del"'))
     check('有打开目录按钮', appSrc.includes('class="scheme-dir"'))
     check('旧的排序切换按钮已移除', !appSrc.includes('class="sort-switch"') && !appSrc.includes('class="sort-btn"'))
+
+    // ===== ㉕ 分组 =====
+    console.log('㉕ 分组')
+    check('有分组状态', appSrc.includes('const schemeGroups = ref('))
+    check('分组跟着方案存', mainSrc.includes('groups: groups || {}'))
+    check('读方案带出分组', mainSrc.includes('data.orders, groups'))
+    check('有建组函数', appSrc.includes('const makeGroup ='))
+    check('有解散组', appSrc.includes('const ungroup ='))
+    check('有改组名', appSrc.includes('const renameGroup ='))
+    check('有换颜色', appSrc.includes('const cycleGroupColor ='))
+    check('有整组上移下移', appSrc.includes('const moveGroup ='))
+    // 同组的项在顺序数组里必须连续，否则"共享一个排序位置"就无从谈起
+    check('建组时把成员排到一起', /const rest = order\.filter\(x => !names\.includes\(x\)\)/.test(appSrc))
+    check('建组插到最先出现的位置', /let pos = order\.length/.test(appSrc))
+    // 一个名字不能同时属于两个组
+    check('建组时从旧组摘掉', appSrc.includes('items: g.items.filter(x => !names.includes(x))'))
+    // 颜色自动分配
+    check('有分组配色表', appSrc.includes('GROUP_COLORS'))
+    check('自动挑未占用的颜色', appSrc.includes('const pickGroupColor ='))
+    // 渲染:组框带边框色和组名
+    check('有组框渲染', appSrc.includes('class="group-box"'))
+    check('组框用组颜色描边', /class="group-box" :style="\{ borderColor: block\.group\.color \}"/.test(appSrc))
+    check('组名显示出来', appSrc.includes('class="group-name"'))
+    check('有 displayBlocks 计算属性', appSrc.includes('const displayBlocks = computed('))
+    // 组框是 li，必须覆盖掉 .file-list li 的 display:grid，
+    // 否则组头和一个行会被当成 grid 的三个列位，行宽被压成 90px
+    check('组框覆盖 grid 布局', /li\.group-box[\s\S]{0,400}display: block/.test(appSrc))
+    // 右键菜单入口
+    check('多选有归组菜单项', appSrc.includes("key: 'make-group'"))
+    check('组成员有组菜单', appSrc.includes("key: 'group-menu'"))
+    check('组菜单有各项处理', appSrc.includes("case 'group-rename'") && appSrc.includes("case 'group-ungroup'"))
+
+    // ===== ㉖ 此电脑为树根 =====
+    console.log('㉖ 此电脑为树根')
+    check('有此电脑标记', appSrc.includes("const COMPUTER = '::computer'"))
+    check('有 computerNode', appSrc.includes('const computerNode ='))
+    check('树根渲染此电脑', appSrc.includes(':node="computerNode"'))
+    check('此电脑子项是盘符', appSrc.includes('const computerChildrenOf ='))
+    check('此电脑不进文件系统', appSrc.includes('if (isComputer(path)) {'))
+    check('点此电脑列出盘符', /isComputer\(currentPath\.value\)[\s\S]{0,300}drives\.value\.map/.test(appSrc))
+    check('地址栏显示此电脑', appSrc.includes("return [{ label: '此电脑', path: COMPUTER }]"))
+    check('盘符根上一级是此电脑', /if \(isRoot\(\)\) \{[\s\S]{0,80}loadDir\(COMPUTER\)/.test(appSrc))
+    check('启动时展开此电脑', appSrc.includes('await toggleNode(COMPUTER)'))
+    check('TreeNode 有此电脑图标', readFileSync('src/renderer/src/TreeNode.vue', 'utf8').includes('class="computer-icon"'))
+    check('列表里盘符用硬盘图标', appSrc.includes('class="icon-drive"'))
 
     // ===== ⑳ 工具栏精简 =====
     console.log('⑳ 工具栏精简')
@@ -555,7 +600,7 @@ const findFreeName = async (dir, name, existing) => {
     check('样式里没有 .drives', !/\.drives[\s,{]/.test(appSrc))
     // 但 drives 数据本身必须还在：树的最顶层和"全展开只展开当前盘"都要用
     check('drives 数据仍在（树要用）', appSrc.includes('drives.value = await window.api.listDrives()'))
-    check('树仍渲染盘符', /v-for="drive in drives"[\s\S]{0,200}<TreeNode/.test(appSrc))
+    check('树根渲染此电脑', appSrc.includes(':node="computerNode"'))
     check('全展开仍用 drives 判断当前盘', appSrc.includes('drives.value.find'))
 
     // ===== ⑰ 树的收起/展开改成右键菜单 =====

@@ -33,7 +33,7 @@ contextBridge.exposeInMainWorld('api',{
     // 一个 json 一套方案,存在项目目录的 orders/ 下
     ordersList: () => ipcRenderer.invoke('orders-list'),
     ordersRead: (name) => ipcRenderer.invoke('orders-read', name),
-    ordersWrite: (name, orders) => ipcRenderer.invoke('orders-write', name, orders),
+    ordersWrite: (name, orders, groups) => ipcRenderer.invoke('orders-write', name, orders, groups),
     ordersDelete: (name) => ipcRenderer.invoke('orders-delete', name),
     ordersOpenDir: () => ipcRenderer.invoke('orders-open-dir')
 })

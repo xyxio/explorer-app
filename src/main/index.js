@@ -390,9 +390,11 @@ ipcMain.handle('orders-read', async (e, name) => {
         const data = JSON.parse(raw)
         // 防御:orders 必须是普通对象,不是的话当空处理
         if (!data || typeof data !== 'object' || !data.orders || typeof data.orders !== 'object') {
-            return { version: 1, name, orders: {} }
+            return { version: 1, name, orders: {}, groups: {} }
         }
-        return { version: data.version || 1, name, orders: data.orders }
+        // groups 也要带出来。老方案文件没有这个字段,给个空对象兜底
+        const groups = data.groups && typeof data.groups === 'object' ? data.groups : {}
+        return { version: data.version || 1, name, orders: data.orders, groups }
     } catch (err) {
         if (err.code === 'ENOENT') return null // 文件不在,是正常情况
         throw err
@@ -400,12 +402,12 @@ ipcMain.handle('orders-read', async (e, name) => {
 })
 
 // 写一套方案。先写临时文件再改名,避免写到一半断电留下半个 json
-ipcMain.handle('orders-write', async (e, name, orders) => {
+ipcMain.handle('orders-write', async (e, name, orders, groups) => {
     if (!SCHEME_RE.test(name)) throw new Error('EINVAL: 方案名不合法')
     await ensureOrdersDir()
     const file = join(ORDERS_DIR, `${name}.json`)
     const tmp = file + '.tmp'
-    const data = { version: 1, name, orders }
+    const data = { version: 1, name, orders, groups: groups || {} }
     await writeFile(tmp, JSON.stringify(data, null, 2), 'utf8')
     await rename(tmp, file)
 })

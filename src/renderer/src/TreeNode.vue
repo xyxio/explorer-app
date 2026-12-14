@@ -18,6 +18,9 @@ const emit = defineEmits(['toggle', 'open'])
 // 用路径判断而不是靠父组件传标记:树里只有盘符是这种形式,
 // 子目录最短也是 "D:\xxx",不会误判。
 const isDrive = computed(() => /^[A-Za-z]:\\$/.test(props.node.path))
+
+// 树的根节点"此电脑"。它没有真实路径,用 App.vue 里约定的标记认它
+const isComputer = computed(() => props.node.path === '::computer')
 </script>
 
 <template>
@@ -34,12 +37,27 @@ const isDrive = computed(() => /^[A-Za-z]:\\$/.test(props.node.path))
          当前目录的高亮已经画在 .node 上了,这里不再单独上色,
          否则会出现"整行灰底 + 名字再叠一层"的双重背景 -->
     <span class="label" @click.stop="emit('open', node)">
+      <!-- 此电脑用一台显示器的图标:和盘符的硬盘、文件夹都区分开 -->
+      <svg
+        v-if="isComputer"
+        class="computer-icon"
+        viewBox="0 0 16 16"
+        width="16"
+        height="16"
+        aria-hidden="true"
+      >
+        <rect x="1.5" y="2.5" width="13" height="9" rx="1.2" fill="currentColor" opacity="0.85" />
+        <rect x="3" y="4" width="10" height="6" rx="0.6" fill="var(--bg)" opacity="0.75" />
+        <!-- 底座 -->
+        <rect x="6" y="12" width="4" height="1.2" rx="0.4" fill="currentColor" opacity="0.85" />
+        <rect x="4.5" y="13.4" width="7" height="1.1" rx="0.5" fill="currentColor" opacity="0.85" />
+      </svg>
       <!-- 盘符用 SVG 画的硬盘图标,和文件夹区分开。
            用 SVG 而不是 emoji:emoji 的字形由系统字体决定,
            不同机器上形状/颜色都不一样,而且没法跟随主题变色。
            fill="currentColor" 让它自动继承文字颜色,深浅主题都能适配。 -->
       <svg
-        v-if="isDrive"
+        v-else-if="isDrive"
         class="drive-icon"
         viewBox="0 0 16 16"
         width="16"
@@ -172,6 +190,16 @@ const isDrive = computed(() => /^[A-Za-z]:\\$/.test(props.node.path))
   color: var(--arrow);
 }
 .node.current .drive-icon {
+  color: var(--text);
+}
+/* 此电脑的图标:和盘符同样的尺寸和对齐规则 */
+.node .computer-icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--arrow);
+}
+.node.current .computer-icon {
   color: var(--text);
 }
 /* 文件夹 emoji 也统一宽度,保证两行文字左边对齐 */
