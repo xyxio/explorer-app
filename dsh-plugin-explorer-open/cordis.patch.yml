@@ -1,0 +1,11 @@
+# 关掉内置的 open-in-app 主机插件，换成下面这个本地实现：
+# 路由路径不变，客户端界面保持不变，只是「在本地打开」（Ctrl+E）
+# 改为启动我们自己的资源管理器。
+- id: open-in-app
+  disabled: true
+
+- insert:
+    - id: explorer-open-local
+      name: '@local/dsh-explorer-open-local'
+      config:
+        exe: 'D:\APP\资源管理器\资源管理器.exe'

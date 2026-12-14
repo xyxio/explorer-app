@@ -256,11 +256,19 @@ const findFreeName = async (dir, name, existing) => {
     // 必须有名称校验函数
     check('有名称校验 assertValidName', mainSrc.includes('assertValidName'))
 
+    // ===== ⑦b 命令行启动路径（文件夹右键 / DSH 在本地打开） =====
+    console.log('⑦b 启动路径参数')
+    check('有 startup-path 通道', mainSrc.includes("ipcMain.handle('startup-path'"))
+    check('preload 暴露 startupPath', preloadSrc.includes('startupPath'))
+    check('启动参数支持 file:// URI', mainSrc.includes('fileURLToPath'))
+    check('启动参数过滤 Electron 的 . 参数', mainSrc.includes("if (a === '.' || a === './') continue"))
+
     // ===== ⑨ 界面组件完整性 =====
     console.log('⑨ 界面组件完整性')
     const appSrc = readFileSync('src/renderer/src/App.vue', 'utf8')
     const modalSrc = readFileSync('src/renderer/src/Modal.vue', 'utf8')
     const menuSrc = readFileSync('src/renderer/src/ContextMenu.vue', 'utf8')
+    check('渲染层读取启动路径', appSrc.includes('window.api.startupPath()'))
 
     // 全局禁止选中文字：容器层也要设，否则在树里按下鼠标往外拖会产生跨元素选区，
     // 只在节点上设 user-select: none 挡不住这种拖选

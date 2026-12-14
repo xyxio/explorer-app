@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Open with custom explorer",
+    "description": "Routes DeepSeek Harness's Open locally action (Ctrl+E) to the custom explorer app at D:\\APP\\资源管理器\\资源管理器.exe instead of Windows File Explorer. The Open locally button and the Ctrl+E shortcut keep working; only the host that launches the directory changes. Turn this bundle off or uninstall it to restore the bundled behavior."
+  }
+}
