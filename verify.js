@@ -495,7 +495,7 @@ const findFreeName = async (dir, name, existing) => {
     check('有方案数据状态', appSrc.includes('const schemeOrders = ref('))
     check('有切换方案函数', appSrc.includes('const switchScheme ='))
     check('有新建方案函数', appSrc.includes('const newScheme ='))
-    check('有删除方案函数', appSrc.includes('const deleteScheme ='))
+    check('有删除方案函数', appSrc.includes('const deleteSchemeByName ='))
     // 至少留一套，删光了界面上就没东西可点了
     check('至少保留一套方案', appSrc.includes('至少要保留一套排序方案'))
     // 新建方案要把当前排序复制过去当起点。
@@ -509,7 +509,7 @@ const findFreeName = async (dir, name, existing) => {
     check('方案按钮渲染方案列表', /v-for="name in schemeList"/.test(appSrc))
     check('方案按钮有选中态', appSrc.includes('active: name === schemeName'))
     check('有新建方案按钮', appSrc.includes('class="scheme-add"'))
-    check('有删除方案按钮', appSrc.includes('class="scheme-del"'))
+    check('工具栏没有删除按钮', !appSrc.includes('class="scheme-del"'))
     check('目录按钮已移除', !appSrc.includes('class="scheme-dir"'))
 
     // ===== ㉗ 隐藏文件显示开关 =====
@@ -579,7 +579,9 @@ const findFreeName = async (dir, name, existing) => {
     check('色块随输入变色', /:style="isHexColor\(formValues\[f\.key\]\) \? \{ background/.test(menuSrc))
     check('非法色值显示斜纹', menuSrc.includes('repeating-linear-gradient'))
     // 提交按钮悬停不变色
-    check('提交按钮无悬停变色', !menuSrc.includes('.form-submit:hover'))
+    // 必须显式写 :hover 把颜色钉死 —— App.vue 的全局 button:hover:not(:disabled)
+    // 优先级比 .form-submit[data-v-xxx] 高一级，不写就会被覆盖成灰
+    check('提交按钮悬停保持原色', /\.form-submit:hover:not\(:disabled\)[\s\S]{0,200}background: var\(--accent\)/.test(menuSrc))
 
     // 校验不通过不关框
     check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))

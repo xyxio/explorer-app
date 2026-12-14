@@ -227,17 +227,8 @@ const newScheme = () => {
   })
 }
 
-// 删除当前方案(至少留一套)
-const deleteScheme = () => {
-  if (schemeList.value.length <= 1) {
-    errorMsg.value = '至少要保留一套排序方案'
-    return
-  }
-  deleteSchemeByName(schemeName.value)
-}
-
-// 按名字删一套方案。工具栏的"－"删的是当前方案,
-// 右键菜单里删的是被右键的那一个 —— 两者可能不是同一套,所以按名字删。
+// 按名字删一套方案。删除入口只有右键方案按钮弹出的菜单 ——
+// 工具栏上不再放"－"按钮,少一个容易误点的控件。
 const deleteSchemeByName = (name) => {
   if (!name) return
   if (schemeList.value.length <= 1) {
@@ -1561,15 +1552,6 @@ const revealPath = async path => {
             <button type="button" class="scheme-add" title="新建一套排序方案" @click="newScheme">
               ＋
             </button>
-            <button
-              type="button"
-              class="scheme-del"
-              title="删除当前方案"
-              :disabled="schemeList.length <= 1"
-              @click="deleteScheme"
-            >
-              －
-            </button>
           </div>
           <!-- 隐藏文件开关:三类各一个按钮,亮蓝 = 显示,暗色 = 隐藏。
                风格和左边的方案按钮统一,这样工具栏看起来是一整排控件。 -->
@@ -1954,9 +1936,8 @@ button:disabled {
   font-weight: 600;
   cursor: default;
 }
-/* 新建/删除方案这两个小方按钮 */
-.scheme-add,
-.scheme-del {
+/* 新建方案的小方按钮 */
+.scheme-add {
   flex-shrink: 0;
   padding: 3px 8px;
   border: 1px solid var(--border);
@@ -1968,14 +1949,9 @@ button:disabled {
   white-space: nowrap;
   cursor: pointer;
 }
-.scheme-add:hover,
-.scheme-del:hover:not(:disabled) {
+.scheme-add:hover {
   background: var(--bg-hover);
   border-color: var(--text-dim);
-}
-.scheme-del:disabled {
-  color: var(--text-dim);
-  cursor: default;
 }
 /* ===== 隐藏文件开关 ===== */
 /* 和方案切换器同一套视觉:分段控件 + 一个高亮块。
