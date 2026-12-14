@@ -547,7 +547,8 @@ const findFreeName = async (dir, name, existing) => {
     check('有解散组', appSrc.includes('const ungroup ='))
     check('组名和颜色内嵌在菜单里', appSrc.includes("key: 'group-edit'") && appSrc.includes('submitText'))
     check('菜单表单有校验', /validate: \(v\) =>[\s\S]{0,200}组名不能为空/.test(appSrc))
-    check('有整组上移下移', appSrc.includes('const moveGroup ='))
+    // 组的移动统一走排列模式拖动，菜单里不再有整组上移下移
+    check('组菜单没有整组上下移', !appSrc.includes("key: 'group-up'"))
     // 同组的项在顺序数组里必须连续，否则"共享一个排序位置"就无从谈起
     check('建组时把成员排到一起', /const rest = order\.filter\(x => !names\.includes\(x\)\)/.test(appSrc))
     check('建组插到最先出现的位置', /let pos = order\.length/.test(appSrc))
@@ -567,7 +568,8 @@ const findFreeName = async (dir, name, existing) => {
     // 右键菜单入口
     check('多选有归组菜单项', appSrc.includes("key: 'make-group'"))
     check('组头横幅可右键', appSrc.includes('@contextmenu.prevent="onGroupContextMenu'))
-    check('组菜单有各项处理', appSrc.includes("case 'group-up'") && appSrc.includes("case 'group-ungroup'"))
+    // 改组名/改颜色走内嵌表单(onMenuFormSubmit)，解散走 case
+    check('组菜单有各项处理', appSrc.includes("case 'group-ungroup'") && appSrc.includes("key: 'group-edit'"))
     // 组操作只从组头横幅进，项目菜单里不再混
     check('有组头右键处理', appSrc.includes('const onGroupContextMenu ='))
     check('项目菜单没有组入口', !appSrc.includes("key: 'group-menu'"))
@@ -689,7 +691,7 @@ const findFreeName = async (dir, name, existing) => {
 
 
     // 整组上下移在边界处置灰
-    check('整组移动有边界判断', appSrc.includes('const canMoveGroup ='))
+    check('整组移动函数已清理', !appSrc.includes('const moveGroup ='))
 
     // 组成员的上移下移不能越出组边界 —— 越出去就悄悄脱组了
     check('组成员不能移出组', /const g = groupOf\(item\)\s*\n\s*if \(g\) \{/.test(appSrc))

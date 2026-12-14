@@ -529,49 +529,6 @@ const ungroup = (group) => {
 // 16 进制颜色校验。接受 #rgb / #rrggbb,大小写都行
 const HEX_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 
-
-// 组能不能整体上移/下移:组占的区间外面还有项就还能动
-const canMoveGroup = (group, dir) => {
-  const order = currentOrder.value
-  const idxs = group.items.map(n => order.indexOf(n)).filter(i => i >= 0)
-  if (idxs.length === 0) return false
-  const lo = Math.min(...idxs)
-  const hi = Math.max(...idxs)
-  // 组在顺序里不连续时(有散项夹在中间),先按"还有项"处理,让 moveGroup 自己聚拢
-  return dir < 0 ? lo > 0 : hi < order.length - 1
-}
-
-// 把一个组整体上移/下移一格 —— 组的"排序位置"就是这么调的。
-// 做法:在顺序数组里找到组占的连续区间,和相邻的非本组项换一块。
-const moveGroup = (group, dir) => {
-  const order = currentOrder.value.slice()
-  const idxs = group.items.map(n => order.indexOf(n)).filter(i => i >= 0)
-  if (idxs.length === 0) return
-  const lo = Math.min(...idxs)
-  const hi = Math.max(...idxs)
-  const members = order.slice(lo, hi + 1)
-
-  if (dir < 0) {
-    // 往上:找 lo 之前第一个不属于本组的项,把组插到它前面
-    if (lo === 0) return
-    // 往前找一段连续的非组项
-    let start = lo - 1
-    while (start > 0 && members.includes(order[start - 1])) start--
-    const block = order.slice(start, lo)
-    order.splice(start, lo - start + members.length, ...members, ...block)
-  } else {
-    // 往下:找 hi 之后第一个不属于本组的项,把组插到它后面
-    if (hi === order.length - 1) return
-    let end = hi + 1
-    while (end < order.length - 1 && members.includes(order[end + 1])) end++
-    const block = order.slice(hi + 1, end + 1)
-    order.splice(lo, end - lo + 1, ...block, ...members)
-  }
-
-  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: order }
-  saveScheme()
-}
-
 // 进了某个文件夹,如果它还没有自定义顺序,就把当前顺序记下来当基线
 const ensureOrderBaseline = () => {
   if (currentOrder.value.length > 0) return
@@ -1395,10 +1352,7 @@ const onMenuSelect = (key) => {
           selectedPaths.value = new Set(paths)
         }
       })
-    // 组操作:菜单项来自组头横幅的右键。
-    // 改组名和改颜色走内嵌表单,由 onMenuFormSubmit 处理
-    case 'group-up': return moveGroup(groupTarget.value, -1)
-    case 'group-down': return moveGroup(groupTarget.value, 1)
+    // 组的移动统一走排列模式拖动，菜单里不再有整组上移下移
     // 组成员增删
     case 'add-to-group': return openAddToGroupMenu()
     case 'remove-from-group': return removeFromGroup(groupTarget.value, item)
@@ -1470,9 +1424,6 @@ const onGroupContextMenu = (e, group) => {
         }
       }
     },
-    { separator: true },
-    { key: 'group-up', label: '整组上移', disabled: !canMoveGroup(group, -1) },
-    { key: 'group-down', label: '整组下移', disabled: !canMoveGroup(group, 1) },
     { separator: true },
     { key: 'group-ungroup', label: '解散这个组', danger: true }
   ]
