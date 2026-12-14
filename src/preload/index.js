@@ -27,7 +27,15 @@ contextBridge.exposeInMainWorld('api',{
     transfer: (sources, destDir, mode, onConflict) =>
         ipcRenderer.invoke('transfer', sources, destDir, mode, onConflict),
     // 判断路径是否存在
-    pathExists: (targetPath) => ipcRenderer.invoke('path-exists', targetPath)
+    pathExists: (targetPath) => ipcRenderer.invoke('path-exists', targetPath),
+
+    // ===== 自定义排序方案 =====
+    // 一个 json 一套方案,存在项目目录的 orders/ 下
+    ordersList: () => ipcRenderer.invoke('orders-list'),
+    ordersRead: (name) => ipcRenderer.invoke('orders-read', name),
+    ordersWrite: (name, orders) => ipcRenderer.invoke('orders-write', name, orders),
+    ordersDelete: (name) => ipcRenderer.invoke('orders-delete', name),
+    ordersOpenDir: () => ipcRenderer.invoke('orders-open-dir')
 })
 
 

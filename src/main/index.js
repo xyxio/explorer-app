@@ -16,7 +16,7 @@ import { accessSync, constants } from 'node:fs' // 同步版本,用于盘符检�
 // 文件操作要用到的异步 API:
 // mkdir 建目录, writeFile 写文件, rename 改名/移动, cp 复制(可递归), rm 删除
 // stat 查文件信息(判断存在、大小、类型)
-import { mkdir, writeFile, rename, cp, rm, stat } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, rename, cp, rm, stat } from 'node:fs/promises'
 
 // 调 PowerShell 批量读 Windows 文件属性(隐藏/系统属性 Node 自己拿不到)
 import { execFile } from 'node:child_process'
@@ -352,3 +352,73 @@ ipcMain.handle('path-exists', async (e, targetPath) => {
 
 // app.whenReady => 返回Promise.resolve() => resolve函数将Promise状态从pending=>fulfilled => .then被执行 => .then内的createWindow函数被执行
 app.whenReady().then(createWindow)
+
+// ===== 自定义排序方案 =====
+// 排序数据存在项目目录的 orders/ 下,一个 json 一套方案。
+// 为什么不放浏览器的本地存储:那是跟窗口用户目录走的,清缓存/换机器/重装就没了。
+// 放项目目录里,备份项目就等于备份了排序,也能同时留多套。
+const ORDERS_DIR = join(app.getAppPath(), 'orders')
+// 文件名就是方案名。限定字符集,免得用户输入 / \\ : 之类把路径搞坏
+const SCHEME_RE = /^[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5 \-]{0,39}$/
+
+// 确保 orders 目录存在(第一次运行时没有)
+const ensureOrdersDir = async () => {
+    await mkdir(ORDERS_DIR, { recursive: true })
+}
+
+// 列出所有方案。返回方案名数组,按名字排序
+ipcMain.handle('orders-list', async () => {
+    await ensureOrdersDir()
+    let names = []
+    try {
+        const entries = await readdir(ORDERS_DIR, { withFileTypes: true })
+        names = entries
+            .filter(x => x.isFile() && x.name.toLowerCase().endsWith('.json'))
+            .map(x => basename(x.name, '.json'))
+    } catch {
+        return []
+    }
+    return names.sort((a, b) => a.localeCompare(b, 'zh'))
+})
+
+// 读一套方案。文件坏了不能把整个应用带崩,返回 null 让界面提示
+ipcMain.handle('orders-read', async (e, name) => {
+    if (!SCHEME_RE.test(name)) throw new Error('EINVAL: 方案名不合法')
+    const file = join(ORDERS_DIR, `${name}.json`)
+    try {
+        const raw = await readFile(file, 'utf8')
+        const data = JSON.parse(raw)
+        // 防御:orders 必须是普通对象,不是的话当空处理
+        if (!data || typeof data !== 'object' || !data.orders || typeof data.orders !== 'object') {
+            return { version: 1, name, orders: {} }
+        }
+        return { version: data.version || 1, name, orders: data.orders }
+    } catch (err) {
+        if (err.code === 'ENOENT') return null // 文件不在,是正常情况
+        throw err
+    }
+})
+
+// 写一套方案。先写临时文件再改名,避免写到一半断电留下半个 json
+ipcMain.handle('orders-write', async (e, name, orders) => {
+    if (!SCHEME_RE.test(name)) throw new Error('EINVAL: 方案名不合法')
+    await ensureOrdersDir()
+    const file = join(ORDERS_DIR, `${name}.json`)
+    const tmp = file + '.tmp'
+    const data = { version: 1, name, orders }
+    await writeFile(tmp, JSON.stringify(data, null, 2), 'utf8')
+    await rename(tmp, file)
+})
+
+// 删一套方案
+ipcMain.handle('orders-delete', async (e, name) => {
+    if (!SCHEME_RE.test(name)) throw new Error('EINVAL: 方案名不合法')
+    const file = join(ORDERS_DIR, `${name}.json`)
+    await rm(file, { force: true })
+})
+
+// 打开 orders 目录,方便用户自己看/自己放文件
+ipcMain.handle('orders-open-dir', async () => {
+    await ensureOrdersDir()
+    await shell.openPath(ORDERS_DIR)
+})

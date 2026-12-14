@@ -2,3 +2,7 @@ node_modules/
 out/
 .idea/
 .vscode/
+
+# 个人排序数据,不进版本库。
+# 每个人的顺序偏好不一样,而且换机器时靠备份文件夹带走就行。
+orders/

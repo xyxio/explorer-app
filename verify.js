@@ -438,40 +438,74 @@ const findFreeName = async (dir, name, existing) => {
 
     // ===== ㉒ 自定义排序 =====
     console.log('㉒ 自定义排序')
-    check('有排序方式状态', appSrc.includes("const sortMode = ref('name')"))
+    // 默认就是自定义排序：这个应用的核心是"我的顺序我说了算"
+    check('默认自定义排序', appSrc.includes("const sortMode = ref('custom')"))
     check('有 displayItems 计算属性', appSrc.includes('const displayItems = computed('))
     check('列表用 displayItems 渲染', appSrc.includes('v-for="item in displayItems"'))
-    check('有自定义顺序存储', appSrc.includes('explorer.customOrder'))
     check('有切换排序函数', appSrc.includes('const setSortMode ='))
     check('有上移下移函数', appSrc.includes('const moveItem ='))
     // 首次切到自定义时要把当前顺序记下来，否则第一次切过去是空的。
     // 注意：只能在这个文件夹还没有顺序时记，有顺序时记会覆盖用户排好的结果
-    // （曾经就是这么写的，导致"自定义排序切走再切回就没了"）。
     check('首次切自定义时落初始顺序', appSrc.includes('syncOrderFromDisplay()'))
     // 新项排在末尾，不能打乱已排好的顺序
     check('未记录项排到末尾', appSrc.includes('Number.MAX_SAFE_INTEGER'))
     // 名称排序下上移下移要置灰（顺序是算出来的，挪了没用）
     check('名称排序下挪动置灰', appSrc.includes("disabled: !isCustom || idx <= 0"))
-    // 排序切换只在工具栏，右键菜单里不再重复放一份
-    check('菜单支持 row 行', menuSrc.includes('item.row'))
-    check('行按钮有选中态', menuSrc.includes('row-btn') && menuSrc.includes('active'))
+    check('切回自定义不覆盖已有顺序', /mode === 'custom' && currentOrder\.value\.length === 0/.test(appSrc))
     check('右键菜单没有排序切换', !appSrc.includes("label: '名称排序'"))
-    // 工具栏上要有常驻的排序切换
-    check('工具栏有排序切换', appSrc.includes('class="sort-switch"'))
-    check('工具栏排序按钮可点', /class="sort-btn"[\s\S]{0,120}@click="setSortMode\('name'\)"/.test(appSrc))
-    check('排序按钮有选中态', appSrc.includes("active: sortMode === 'name'"))
-    // 切排序不能覆盖已有的自定义顺序 ——
-    // 之前写成"切到自定义就同步一次"，从名称序切回来时会把名称序写进去，
-    // 表现为"自定义排序切走再切回就没了"。只有从没排过的文件夹才落初始顺序。
-    check(
-      '切回自定义不覆盖已有顺序',
-      /mode === 'custom' && currentOrder\.value\.length === 0/.test(appSrc)
-    )
-    // 工具栏上不挂常驻提示（用户要求去掉）
-    check('工具栏没有排序提示', !appSrc.includes('sort-tip'))
     // 存储要有防御：坏数据不能让页面崩
-    check('读自定义顺序有校验', appSrc.includes('Array.isArray(v)'))
-    check('读自定义顺序有 try', /loadCustomOrder[\s\S]{0,200}catch/.test(appSrc))
+    check('读方案有数组校验', appSrc.includes('Array.isArray(v)'))
+
+    // ===== ㉓ 排序方案存在文件里 =====
+    console.log('㉓ 排序方案存文件')
+    // 不再用 localStorage —— 它跟窗口用户目录走，清缓存/换机器就没了，而且只能存一套
+    check('渲染层不再用 localStorage', !appSrc.includes('localStorage'))
+    check('主进程有 orders 目录', mainSrc.includes('ORDERS_DIR'))
+    check('orders 在项目目录下', mainSrc.includes("join(app.getAppPath(), 'orders')"))
+    check('主进程有列方案', mainSrc.includes("ipcMain.handle('orders-list'"))
+    check('主进程有读方案', mainSrc.includes("ipcMain.handle('orders-read'"))
+    check('主进程有写方案', mainSrc.includes("ipcMain.handle('orders-write'"))
+    check('主进程有删方案', mainSrc.includes("ipcMain.handle('orders-delete'"))
+    check('主进程有打开目录', mainSrc.includes("ipcMain.handle('orders-open-dir'"))
+    // 方案名要校验，免得 / \ : 之类把路径搞坏
+    check('方案名校验', mainSrc.includes('SCHEME_RE'))
+    // 写文件先写临时文件再改名，断电不会留半个 json
+    check('写入用临时文件再改名', mainSrc.includes("file + '.tmp'") && /writeFile\(tmp[\s\S]{0,120}rename\(tmp, file\)/.test(mainSrc))
+    check('主进程导入了 readFile', /import \{[^}]*readFile[^}]*\} from 'node:fs\/promises'/.test(mainSrc))
+    // preload 要暴露出去
+    check('preload 暴露 ordersList', preloadSrc.includes('ordersList'))
+    check('preload 暴露 ordersWrite', preloadSrc.includes('ordersWrite'))
+    // 渲染层通过 API 调
+    check('渲染层调 ordersWrite', appSrc.includes('window.api.ordersWrite'))
+    check('渲染层调 ordersList', appSrc.includes('window.api.ordersList'))
+    check('启动时先读方案', /onMounted\(async \(\) => \{[\s\S]{0,300}refreshSchemes/.test(appSrc))
+
+    // ===== ㉔ 多套方案切换 =====
+    console.log('㉔ 多套方案切换')
+    check('有方案列表状态', appSrc.includes('const schemeList = ref('))
+    check('有当前方案状态', appSrc.includes('const schemeName = ref('))
+    check('有方案数据状态', appSrc.includes('const schemeOrders = ref('))
+    check('有切换方案函数', appSrc.includes('const switchScheme ='))
+    check('有新建方案函数', appSrc.includes('const newScheme ='))
+    check('有删除方案函数', appSrc.includes('const deleteScheme ='))
+    // 至少留一套，删光了界面上就没东西可点了
+    check('至少保留一套方案', appSrc.includes('至少要保留一套排序方案'))
+    // 新建方案要把当前排序复制过去当起点。
+    // 注意要深拷贝：schemeOrders 是 Vue 响应式代理，直接过 IPC 会克隆失败
+    check('新建方案复制当前排序', /ordersWrite\(n, plain\)/.test(appSrc))
+    check('过 IPC 前先深拷贝', appSrc.includes('JSON.parse(JSON.stringify(schemeOrders.value'))
+    // 切方案要顺手把模式切回 custom，否则点了方案列表还停在名称排序
+    check('切方案恢复自定义排序', /const switchScheme[\s\S]{0,200}sortMode\.value = 'custom'/.test(appSrc))
+    // 一个方案都没有时自动建"默认"，免得界面空白
+    check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {})"))
+    // 工具栏上是方案切换器，不是原来的排序方式切换
+    check('工具栏有方案切换器', appSrc.includes('class="scheme-switch"'))
+    check('方案按钮渲染方案列表', /v-for="name in schemeList"/.test(appSrc))
+    check('方案按钮有选中态', appSrc.includes('active: name === schemeName'))
+    check('有新建方案按钮', appSrc.includes('class="scheme-add"'))
+    check('有删除方案按钮', appSrc.includes('class="scheme-del"'))
+    check('有打开目录按钮', appSrc.includes('class="scheme-dir"'))
+    check('旧的排序切换按钮已移除', !appSrc.includes('class="sort-switch"') && !appSrc.includes('class="sort-btn"'))
 
     // ===== ⑳ 工具栏精简 =====
     console.log('⑳ 工具栏精简')

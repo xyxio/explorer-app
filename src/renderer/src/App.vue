@@ -48,45 +48,136 @@ const readDirSafe = async path => {
 
 // ===== 排序 =====
 // 两种排序方式:
-//   'name' —— 默认,主进程 read-dir 已经按"文件夹优先 + 名称 zh-CN"排好,直接用它返回的顺序
-//   'custom' —— 用户自己定的顺序,存在本地配置里,按文件夹分别记
-const sortMode = ref('name')
+//   'custom' —— 默认。用户自己定的顺序,存在项目目录 orders/ 下的一套方案里
+//   'name'   —— 主进程 read-dir 已按"文件夹优先 + 名称 zh-CN"排好,直接用它的顺序
+// 为什么默认自定义:这个应用的核心就是"我的顺序我说了算",
+// 每次打开都要手动切一次太别扭。
+const sortMode = ref('custom')
 
-// 自定义顺序的存储结构:{ "D:\\DSH": ["备份", "笔记软件", ...], ... }
-// 键是文件夹的完整路径,值是名字数组(按用户排好的先后)。
-// 存名字而不是完整路径:文件夹改名/移动后顺序虽然对不上,但至少不会串到别的目录去,
-// 而且存名字更短、更易读。
-const CUSTOM_ORDER_KEY = 'explorer.customOrder'
-
-const loadCustomOrder = () => {
-  try {
-    const raw = localStorage.getItem(CUSTOM_ORDER_KEY)
-    if (!raw) return {}
-    const obj = JSON.parse(raw)
-    // 防御:必须是普通对象,值必须是数组
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {}
-    const out = {}
-    for (const [k, v] of Object.entries(obj)) {
-      if (Array.isArray(v)) out[k] = v.filter(x => typeof x === 'string')
-    }
-    return out
-  } catch {
-    return {}
-  }
-}
-
-const customOrder = ref(loadCustomOrder())
-
-const saveCustomOrder = () => {
-  try {
-    localStorage.setItem(CUSTOM_ORDER_KEY, JSON.stringify(customOrder.value))
-  } catch {
-    // 存不了就算了,不影响本次使用
-  }
-}
+// 排序数据存在项目目录 orders/ 下的 json 文件里,一个文件一套方案。
+// 为什么不放浏览器的本地存储:那是跟着窗口用户目录走的,清缓存/换机器/重装就没了,
+// 而且只能存一套。放项目目录里,备份项目就等于备份了排序,还能同时留多套。
+//
+// 方案数据结构:{ version, name, orders: { "D:\\DSH": ["备份", "笔记软件", ...] } }
+// 键是文件夹完整路径,值是名字数组。存名字不存完整路径:更短、更好读,
+// 文件夹整个改名/挪走时顺序虽然对不上,但不会串到别的目录去。
+const schemeList = ref([]) // 所有可用方案名
+const schemeName = ref('默认') // 当前用的方案名
+const schemeOrders = ref({}) // 当前方案的 { 文件夹路径: [名字...] }
 
 // 当前文件夹的自定义顺序数组(没有就是空数组)
-const currentOrder = computed(() => customOrder.value[currentPath.value] || [])
+const currentOrder = computed(() => schemeOrders.value[currentPath.value] || [])
+
+// 保存当前方案到磁盘。写文件是异步的,这里不等结果 —— 排版操作要即时反馈,
+// 等磁盘 IO 会让按钮卡一下。写失败由主进程抛错,界面上提示一下即可。
+const saveScheme = async () => {
+  try {
+    // 同 newScheme:响应式代理不能直接过 IPC,先转成普通对象
+    const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
+    await window.api.ordersWrite(schemeName.value, plain)
+  } catch (e) {
+    errorMsg.value = `保存排序失败:${explainError(e)}`
+  }
+}
+
+// 读一套方案进内存
+const loadScheme = async (name) => {
+  try {
+    const data = await window.api.ordersRead(name)
+    if (data === null) {
+      // 文件不在了(被手动删了/改名了)。当成空方案,不报错
+      schemeOrders.value = {}
+    } else {
+      // 防御:值必须是字符串数组
+      const clean = {}
+      for (const [k, v] of Object.entries(data.orders || {})) {
+        if (Array.isArray(v)) clean[k] = v.filter(x => typeof x === 'string')
+      }
+      schemeOrders.value = clean
+    }
+    schemeName.value = name
+  } catch (e) {
+    errorMsg.value = `读取排序方案失败:${explainError(e)}`
+    schemeOrders.value = {}
+    schemeName.value = name
+  }
+}
+
+// 刷新方案列表。优先保持当前选中的方案,不存在了就用第一个
+const refreshSchemes = async (prefer) => {
+  try {
+    const names = await window.api.ordersList()
+    schemeList.value = names
+    // 一个都没有时建一个"默认"空方案,免得界面上一片空白
+    if (names.length === 0) {
+      schemeList.value = ['默认']
+      await window.api.ordersWrite('默认', {})
+      await loadScheme('默认')
+      return
+    }
+    const want = prefer || schemeName.value
+    const pick = names.includes(want) ? want : names[0]
+    await loadScheme(pick)
+  } catch (e) {
+    errorMsg.value = `读取排序方案列表失败:${explainError(e)}`
+  }
+}
+
+// 切换方案。
+// 切方案就意味着"我要用这套自定义顺序",所以顺手把排序模式切回 custom ——
+// 否则点了方案按钮,列表还停在名称排序上,看着像点了没反应。
+const switchScheme = async (name) => {
+  if (name !== schemeName.value) await loadScheme(name)
+  sortMode.value = 'custom'
+}
+
+// 新建一套方案:输入名字,把当前方案的排序复制过去当起点
+const newScheme = () => {
+  askInput('输入新排序方案的名字(英文/中文/数字/空格/短横线，最多 40 字)', '', async (name) => {
+    const n = (name || '').trim()
+    if (!n) return
+    // 前端先挡一次,主进程还会再校验
+    if (!/^[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5 -]{0,39}$/.test(n)) {
+      errorMsg.value = '方案名只能用中英文、数字、空格、短横线,且不能以空格开头'
+      return
+    }
+    if (schemeList.value.includes(n)) {
+      errorMsg.value = `已经有叫"${n}"的方案了`
+      return
+    }
+    try {
+      // 复制当前方案,新方案从同一套顺序起步。
+      // 必须用 JSON 深拷贝转成普通对象再发:schemeOrders 是 Vue 的响应式代理,
+      // 直接塞进 IPC 会在结构化克隆那一步失败(代理对象不能跨进程传)。
+      const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
+      await window.api.ordersWrite(n, plain)
+      await refreshSchemes(n)
+      sortMode.value = 'custom' // 新建出来就是要用的,顺手切回去
+    } catch (e) {
+      errorMsg.value = `新建方案失败:${explainError(e)}`
+    }
+  })
+}
+
+// 删除当前方案(至少留一套)
+const deleteScheme = () => {
+  if (schemeList.value.length <= 1) {
+    errorMsg.value = '至少要保留一套排序方案'
+    return
+  }
+  const name = schemeName.value
+  askConfirm(`删除排序方案"${name}"？文件夹本身不会动,只是这套顺序记录没了。`, async () => {
+    try {
+      await window.api.ordersDelete(name)
+      await refreshSchemes()
+    } catch (e) {
+      errorMsg.value = `删除方案失败:${explainError(e)}`
+    }
+  })
+}
+
+// 打开 orders 目录,方便手动查看/自己放文件
+const openOrdersDir = () => window.api.ordersOpenDir()
 
 // 真正展示给列表的数组。
 // 名称模式:原样返回主进程给的顺序。
@@ -108,12 +199,12 @@ const displayItems = computed(() => {
   })
 })
 
-// 把当前展示顺序写进自定义顺序(切换排序方式或调整后调用)
+// 把当前展示顺序写进当前方案(第一次进自定义、调整后调用)
 const syncOrderFromDisplay = () => {
   const names = displayItems.value.map(x => x.name)
   if (names.length === 0) return
-  customOrder.value = { ...customOrder.value, [currentPath.value]: names }
-  saveCustomOrder()
+  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: names }
+  saveScheme()
 }
 
 // 把某一项往上/下挪一格。
@@ -129,8 +220,8 @@ const moveItem = (item, dir) => {
   list[j] = tmp
   // 直接用交换后的顺序落盘,不走 syncOrderFromDisplay ——
   // 那个读的是 displayItems,而 displayItems 还没重新算,会拿到旧顺序
-  customOrder.value = { ...customOrder.value, [currentPath.value]: list.map(x => x.name) }
-  saveCustomOrder()
+  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: list.map(x => x.name) }
+  saveScheme()
 }
 
 // 切换排序方式。
@@ -140,7 +231,7 @@ const moveItem = (item, dir) => {
 // 已经有顺序的文件夹绝不能再覆盖: 之前写成"切到自定义就同步一次",
 // 结果从名称排序切回来时,当前显示的是名称序,直接覆盖掉了用户排好的顺序,
 // 表现为"自定义排序切走再切回来就没了"。现在只有从没排过的才落初始顺序。
-const setSortMode = mode => {
+const setSortMode = (mode) => {
   if (mode === sortMode.value) return
   if (mode === 'custom' && currentOrder.value.length === 0) syncOrderFromDisplay()
   sortMode.value = mode
@@ -669,6 +760,34 @@ const modalConfirm = (value) => {
   if (cb) cb(value)
 }
 
+// 通用输入框(新建方案这种临时需求用)
+const askInput = (title, defaultValue, onConfirm, message) => {
+  modal.value = {
+    show: true,
+    kind: 'input',
+    title,
+    message: message || '',
+    defaultValue,
+    confirmText: '确定',
+    danger: false,
+    onConfirm
+  }
+}
+
+// 通用确认框
+const askConfirm = (message, onConfirm, title) => {
+  modal.value = {
+    show: true,
+    kind: 'confirm',
+    title: title || '请确认',
+    message,
+    defaultValue: null,
+    confirmText: '确定',
+    danger: true,
+    onConfirm
+  }
+}
+
 // 新建文件夹/文件
 const askCreate = kind => {
   const isFolder = kind === 'folder'
@@ -831,6 +950,9 @@ const openNode = node => {
 
 // 初始化:先拿盘符,再加载默认路径(loadDir 内部会顺带把树展开到该路径)
 onMounted(async () => {
+  // 先把排序方案读进来。放在读目录之前:displayItems 要依赖 currentOrder 才能排对,
+  // 反过来的话会先按名称显示一下再跳成自定义顺序,视觉上闪一下。
+  await refreshSchemes()
   try {
     drives.value = await window.api.listDrives()
   } catch (e) {
@@ -947,24 +1069,47 @@ const revealPath = async path => {
 
         <div class="toolbar">
           <span v-if="isLoading" class="loading">读取中…</span>
-          <!-- 排序方式切换。放在工具栏上常驻显示,不依赖右键菜单 ——
-               右键空白处这条路对用户来说不够显眼,也容易被布局问题挡住。 -->
-          <div class="sort-switch" v-if="displayItems.length">
-            <button
-              type="button"
-              class="sort-btn"
-              :class="{ active: sortMode === 'name' }"
-              @click="setSortMode('name')"
-            >
-              名称排序
+          <!-- 排序方案切换:一套方案就是一个 json 文件,点哪个用哪个。
+               默认走自定义排序,所以这个切换器就是原来的"排序按钮"位置,
+               只是从"选排序方式"变成了"选哪套自定义顺序"。 -->
+          <div class="scheme-switch" v-if="displayItems.length">
+            <div class="scheme-tabs">
+              <button
+                v-for="name in schemeList"
+                :key="name"
+                type="button"
+                class="scheme-btn"
+                :class="{ active: name === schemeName }"
+                :title="`使用排序方案:${name}`"
+                @click="switchScheme(name)"
+              >
+                {{ name }}
+              </button>
+            </div>
+            <button type="button" class="scheme-add" title="新建一套排序方案" @click="newScheme">
+              ＋
             </button>
             <button
               type="button"
-              class="sort-btn"
-              :class="{ active: sortMode === 'custom' }"
-              @click="setSortMode('custom')"
+              class="scheme-del"
+              title="删除当前方案"
+              :disabled="schemeList.length <= 1"
+              @click="deleteScheme"
             >
-              自定义排序
+              －
+            </button>
+            <button type="button" class="scheme-dir" title="打开排序文件所在目录" @click="openOrdersDir">
+              目录
+            </button>
+            <!-- 名称排序还留着:偶尔想按字母看一下,或者自定义顺序没排过这个文件夹时对比用 -->
+            <button
+              type="button"
+              class="scheme-name"
+              :class="{ active: sortMode === 'name' }"
+              title="临时按名称排序(不改动方案)"
+              @click="setSortMode('name')"
+            >
+              名称
             </button>
           </div>
           <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
@@ -1199,20 +1344,35 @@ button:disabled {
   color: var(--text-dim);
   font-size: 12px;
 }
-/* ===== 工具栏上的排序切换 ===== */
-/* 两个按钮紧贴成一个分段控件,选中的那个用强调色实心。
-   放在工具栏常驻显示,比藏在右键菜单里好找得多。 */
-.sort-switch {
+/* ===== 工具栏上的排序方案切换 ===== */
+/* 一套方案一个按钮,tabs 横向排开。方案多了会超出工具栏宽度,
+   所以给容器 overflow-x: auto,能横向滚动而不是把工具栏撑破。 */
+.scheme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.scheme-tabs {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--bg-hover);
+  overflow-x: auto;
+  min-width: 0;
+  /* 隐藏滚动条,方案多的时候靠滚轮/拖动横滚,免得工具栏变高 */
+  scrollbar-width: none;
 }
-.sort-btn {
+.scheme-tabs::-webkit-scrollbar {
+  display: none;
+}
+.scheme-btn {
+  flex-shrink: 0;
   padding: 3px 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   border-radius: 3px;
   background: transparent;
   color: var(--text);
@@ -1220,16 +1380,61 @@ button:disabled {
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
-  border-color: var(--border);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.sort-btn:hover:not(.active) {
+.scheme-btn:hover:not(.active) {
   background: var(--bg);
   border-color: var(--text-dim);
 }
-.sort-btn.active {
+.scheme-btn.active {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
+  font-weight: 600;
+  cursor: default;
+}
+/* 新建/删除/打开目录这几个小方按钮 */
+.scheme-add,
+.scheme-del,
+.scheme-dir,
+.scheme-name {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.scheme-add:hover,
+.scheme-del:hover:not(:disabled),
+.scheme-dir:hover {
+  background: var(--bg-hover);
+  border-color: var(--text-dim);
+}
+.scheme-del:disabled {
+  color: var(--text-dim);
+  cursor: default;
+}
+/* 名称排序是个"临时视角",和方案并排但视觉上分开一点 */
+.scheme-name {
+  margin-left: 2px;
+  color: var(--text-dim);
+}
+.scheme-name:hover:not(.active) {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--text-dim);
+}
+.scheme-name.active {
+  background: var(--bg-selected);
+  border-color: var(--text-dim);
+  color: var(--text);
   font-weight: 600;
   cursor: default;
 }
