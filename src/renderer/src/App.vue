@@ -233,19 +233,84 @@ const deleteScheme = () => {
     errorMsg.value = '至少要保留一套排序方案'
     return
   }
-  const name = schemeName.value
+  deleteSchemeByName(schemeName.value)
+}
+
+// 按名字删一套方案。工具栏的"－"删的是当前方案,
+// 右键菜单里删的是被右键的那一个 —— 两者可能不是同一套,所以按名字删。
+const deleteSchemeByName = (name) => {
+  if (!name) return
+  if (schemeList.value.length <= 1) {
+    errorMsg.value = '至少要保留一套排序方案'
+    return
+  }
   askConfirm(`删除排序方案"${name}"？文件夹本身不会动,只是这套顺序记录没了。`, async () => {
     try {
       await window.api.ordersDelete(name)
       await refreshSchemes()
+      await loadDir()
     } catch (e) {
       errorMsg.value = `删除方案失败:${explainError(e)}`
     }
   })
 }
 
-// 打开 orders 目录,方便手动查看/自己放文件
-const openOrdersDir = () => window.api.ordersOpenDir()
+// 右键方案按钮:改名 + 删除。
+// 菜单里内嵌输入框,和组名/颜色的做法一致 —— 不为一次改名开弹窗。
+const schemeEditTarget = ref('')
+const onSchemeContextMenu = (e, name) => {
+  e.preventDefault()
+  e.stopPropagation()
+  schemeEditTarget.value = name
+  menuTarget.value = null
+  groupTarget.value = null
+  menuPos.value = { x: e.clientX, y: e.clientY }
+  menuItems.value = [
+    {
+      key: 'scheme-edit',
+      form: {
+        submitText: '改名',
+        fields: [{ key: 'name', label: '方案名', value: name, placeholder: '中英文/数字/空格/短横线' }],
+        validate: (v) => {
+          const n = (v.name || '').trim()
+          if (!n) return '方案名不能为空'
+          if (!SCHEME_NAME_RE.test(n)) return '只能用中英文、数字、空格、短横线,不能以空格开头'
+          if (n !== name && schemeList.value.includes(n)) return `已经有叫"${n}"的方案了`
+          return null
+        }
+      }
+    },
+    { separator: true },
+    {
+      key: 'scheme-delete',
+      label: schemeList.value.length <= 1 ? '删除方案（至少保留一套）' : '删除这个方案',
+      disabled: schemeList.value.length <= 1,
+      danger: true
+    }
+  ]
+  menuShow.value = true
+}
+
+// 方案改名的合法字符集。和主进程那边的 SCHEME_RE 保持一致 ——
+// 前端先挡一次,免得写文件时才报错
+const SCHEME_NAME_RE = /^[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5 \-]{0,39}$/
+
+// 改方案名 = 用新名字写一份,再删掉旧的。
+// 没有"重命名文件"的 IPC,用写+删两步实现,效果一样。
+// 注意顺序:先写新的再删旧的 —— 反过来的话中途失败就把方案弄丢了。
+const renameScheme = async (oldName, newName) => {
+  if (oldName === newName) return
+  try {
+    const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
+    const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
+    await window.api.ordersWrite(newName, orders, groups, { ...showFlags.value })
+    await window.api.ordersDelete(oldName)
+    await refreshSchemes(newName)
+    await loadDir()
+  } catch (e) {
+    errorMsg.value = `方案改名失败:${explainError(e)}`
+  }
+}
 
 // 把同组的项拉到一起,让它们在列表里连续。
 // 为什么要这一步:组的定义是"占一个排序位置",必须连续显示成一个框。
@@ -1047,6 +1112,8 @@ const onMenuSelect = (key) => {
     // 改组名和改颜色走内嵌表单,由 onMenuFormSubmit 处理
     case 'group-up': return moveGroup(groupTarget.value, -1)
     case 'group-down': return moveGroup(groupTarget.value, 1)
+    // 方案操作:来自右键方案按钮
+    case 'scheme-delete': return deleteSchemeByName(schemeEditTarget.value)
     case 'group-ungroup': return ungroup(groupTarget.value)
     // 树的操作不针对某一项,所以不看 menuTarget
     case 'tree-collapse': return collapseAll()
@@ -1054,17 +1121,22 @@ const onMenuSelect = (key) => {
   }
 }
 
-// 菜单内嵌表单提交。目前只有"改组名+改颜色"这一个表单。
-// 菜单自己负责校验和关闭,这里只管把值落进分组数据。
+// 菜单内嵌表单提交。两种情况:改组 / 改方案名。
+// 菜单自己负责校验和关闭,这里只管把值落进数据。
 const onMenuFormSubmit = ({ key, values }) => {
-  if (key !== 'group-edit') return
-  const g = groupTarget.value
-  if (!g) return
-  const name = (values.name || '').trim()
-  const color = (values.color || '').trim().toLowerCase()
-  setGroups(
-    currentGroups.value.map((x) => (x.id === g.id ? { ...x, name, color } : x))
-  )
+  if (key === 'group-edit') {
+    const g = groupTarget.value
+    if (!g) return
+    const name = (values.name || '').trim()
+    const color = (values.color || '').trim().toLowerCase()
+    setGroups(currentGroups.value.map((x) => (x.id === g.id ? { ...x, name, color } : x)))
+    return
+  }
+  if (key === 'scheme-edit') {
+    const oldName = schemeEditTarget.value
+    const newName = (values.name || '').trim()
+    if (oldName && newName) renameScheme(oldName, newName)
+  }
 }
 
 // 右键组头横幅：这个组的操作。
@@ -1479,8 +1551,9 @@ const revealPath = async path => {
                 type="button"
                 class="scheme-btn"
                 :class="{ active: name === schemeName }"
-                :title="`使用排序方案:${name}`"
+                :title="`使用排序方案:${name}（右键可改名）`"
                 @click="switchScheme(name)"
+                @contextmenu.prevent="onSchemeContextMenu($event, name)"
               >
                 {{ name }}
               </button>

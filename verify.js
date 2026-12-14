@@ -585,6 +585,13 @@ const findFreeName = async (dir, name, existing) => {
     check('表单校验不通过不关菜单', menuSrc2.includes('formHint.value = msg') && menuSrc2.includes('return'))
     check('表单提交走单独事件', menuSrc2.includes("emit('form-submit'"))
     check('父组件监听 form-submit', appSrc.includes('@form-submit="onMenuFormSubmit"'))
+    // 方案改名:右键方案按钮出菜单,里面内嵌输入框
+    check('方案按钮可右键', appSrc.includes('@contextmenu.prevent="onSchemeContextMenu'))
+    check('有方案改名表单', appSrc.includes("key: 'scheme-edit'"))
+    check('方案名有校验', appSrc.includes('const SCHEME_NAME_RE ='))
+    check('改名先写后删', /ordersWrite\(newName[\s\S]{0,200}ordersDelete\(oldName\)/.test(appSrc))
+    check('方案菜单可删除', appSrc.includes("case 'scheme-delete'"))
+
 
     // 整组上下移在边界处置灰
     check('整组移动有边界判断', appSrc.includes('const canMoveGroup ='))
