@@ -658,6 +658,16 @@ const findFreeName = async (dir, name, existing) => {
     check('.list 保持纵向', /\.list \{[\s\S]{0,200}flex-direction: column/.test(appSrc))
     // 列表宽度上限半屏，避免窗口很宽时列被拉到最右边
     check('列表宽度上限半屏', /\.list-body \{[\s\S]{0,200}max-width: 50vw/.test(appSrc))
+    // ===== 预览栏显示分组 =====
+    check('有通用建块函数', appSrc.includes('const buildBlocks = (list, groups)'))
+    check('有通用聚拢函数', appSrc.includes('const pullGroupsFor = (sorted, groups)'))
+    check('主列表用通用函数', appSrc.includes('buildBlocks(displayItems.value, currentGroups.value)'))
+    check('预览读目标文件夹分组', appSrc.includes('schemeGroups.value[p]'))
+    check('预览按方案顺序排', appSrc.includes('const previewSortedItems = computed('))
+    check('预览块结构', appSrc.includes('const previewBlocks = computed('))
+    check('预览渲染分组框', appSrc.includes('class="preview-group"'))
+    check('预览分组名', appSrc.includes('class="preview-group-name"'))
+    check('预览分组有样式', /\.preview-group[\s,{]/.test(appSrc))
 
     // 校验不通过不关框
     check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))

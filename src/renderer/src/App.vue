@@ -311,8 +311,8 @@ const renameScheme = async (oldName, newName) => {
 //
 // 做法:保持"每个组第一次出现的位置"不变,把该组散落在后面的其他成员
 // 拉到那个位置后面。散项的相对顺序不受影响。
-const pullGroupsTogether = (sorted) => {
-  const groups = currentGroups.value
+// 带 groups 参数是为了让预览栏也能用:它算的是"另一个文件夹"的组。
+const pullGroupsFor = (sorted, groups) => {
   if (!groups.length) return sorted
   const groupOfName = new Map()
   for (const g of groups) for (const n of g.items) groupOfName.set(n, g)
@@ -332,6 +332,9 @@ const pullGroupsTogether = (sorted) => {
   }
   return out
 }
+
+// 当前文件夹的整理(用 currentGroups)
+const pullGroupsTogether = (sorted) => pullGroupsFor(sorted, currentGroups.value)
 
 // 真正展示给列表的数组。
 // 名称模式:原样返回主进程给的顺序。
@@ -383,12 +386,18 @@ const groupOf = (item) => groupOfName.value.get(item.name)
 // 每块要么是一个组(连续的几项 + 组名 + 颜色),要么是单个散项。
 // 为什么不在模板里直接判断"上一项是不是同组":模板里做这种状态记忆
 // 很难写清楚,先算好再渲染更直白。
-const displayBlocks = computed(() => {
-  const list = displayItems.value
+//
+// 抽成带参数的函数而不是只算当前文件夹:预览栏也要用同一套逻辑,
+// 它算的是"另一个文件夹"的块结构。两个地方共用一份,行为才不会跑偏。
+const buildBlocks = (list, groups) => {
+  const groupOfIt = (item) => {
+    for (const g of groups) if (g.items.includes(item.name)) return g
+    return undefined
+  }
   const blocks = []
   let i = 0
   while (i < list.length) {
-    const g = groupOf(list[i])
+    const g = groupOfIt(list[i])
     if (!g) {
       blocks.push({ type: 'item', item: list[i] })
       i++
@@ -396,14 +405,17 @@ const displayBlocks = computed(() => {
     }
     // 连续的同一组的项合成一块
     const items = []
-    while (i < list.length && groupOf(list[i])?.id === g.id) {
+    while (i < list.length && groupOfIt(list[i])?.id === g.id) {
       items.push(list[i])
       i++
     }
     blocks.push({ type: 'group', group: g, items })
   }
   return blocks
-})
+}
+
+// 当前文件夹的块结构
+const displayBlocks = computed(() => buildBlocks(displayItems.value, currentGroups.value))
 
 
 // 写分组到当前方案并落盘
@@ -868,6 +880,34 @@ const previewTarget = computed(() => {
   if (!one || !one.isDirectory) return null
   return one
 })
+
+// 预览文件夹自己的分组(来自方案文件的 groups[目标路径])
+// 和它的排序一样,跟着方案走 —— 切方案时预览里的分组也会跟着变
+const previewGroups = computed(() => {
+  const p = previewTarget.value?.fullPath
+  if (!p) return []
+  return schemeGroups.value[p] || []
+})
+
+// 预览文件夹的排序顺序:优先用方案里记的自定义顺序,没有就保持读出来的顺序
+const previewSortedItems = computed(() => {
+  const list = previewItems.value
+  const p = previewTarget.value?.fullPath
+  const order = p ? schemeOrders.value[p] || [] : []
+  if (order.length === 0) return list
+  const rank = new Map()
+  order.forEach((name, i) => rank.set(name, i))
+  const sorted = [...list].sort((a, b) => {
+    const ra = rank.has(a.name) ? rank.get(a.name) : Number.MAX_SAFE_INTEGER
+    const rb = rank.has(b.name) ? rank.get(b.name) : Number.MAX_SAFE_INTEGER
+    return ra - rb
+  })
+  // 同组成员拉到一起,和主列表的整理逻辑一致
+  return pullGroupsFor(sorted, previewGroups.value)
+})
+
+// 预览的块结构:组和主列表一样显示成彩色框
+const previewBlocks = computed(() => buildBlocks(previewSortedItems.value, previewGroups.value))
 
 // 选中项变了就重新读预览目录。
 // 用 watch 而不是在 selectItem 里调:框选、Ctrl 点击、右键选中
@@ -2012,31 +2052,41 @@ const revealPath = async path => {
           <div v-if="previewLoading" class="preview-tip">读取中…</div>
           <div v-else-if="previewError" class="preview-tip">{{ previewError }}</div>
           <div v-else-if="previewItems.length === 0" class="preview-tip">文件夹是空的</div>
-          <ul v-else class="preview-list">
-            <li v-for="it in previewItems" :key="it.fullPath" class="preview-item">
-              <img v-if="it.icon" :src="it.icon" width="16" height="16" class="icon" />
-              <svg
-                v-else-if="isDrivePath(it.fullPath)"
-                class="icon-drive"
-                viewBox="0 0 16 16"
-                width="16"
-                height="16"
-                aria-hidden="true"
-              >
-                <path
-                  d="M3 4.5h10a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"
-                  fill="currentColor"
-                />
-                <rect x="4" y="8.1" width="8" height="0.9" fill="var(--bg)" opacity="0.55" />
-                <circle cx="11.4" cy="10.4" r="0.85" fill="var(--bg)" opacity="0.85" />
-              </svg>
-              <span v-else class="icon-emoji">{{ it.isDirectory ? '📁' : '📄' }}</span>
-              <span class="preview-name" :title="it.name">{{ it.name }}</span>
-              <span v-if="it.isDirectory && it.childCount != null" class="preview-meta">
-                {{ it.childCount }} 项
-              </span>
-            </li>
-          </ul>
+          <div v-else class="preview-list">
+            <!-- 按块渲染:组显示成带颜色的框 + 组名,散项单独一行。
+                 和主列表共用 buildBlocks,分组的表现一致 -->
+            <template v-for="(block, bi) in previewBlocks" :key="bi">
+              <div v-if="block.type === 'group'" class="preview-group" :style="{ borderColor: block.group.color }">
+                <div class="preview-group-head">
+                  <span class="preview-group-name" :style="{ color: block.group.color }">
+                    {{ block.group.name }}
+                  </span>
+                  <span class="preview-group-count">{{ block.items.length }} 项</span>
+                </div>
+                <div
+                  v-for="it in block.items"
+                  :key="it.fullPath"
+                  class="preview-item"
+                  :title="it.name"
+                >
+                  <img v-if="it.icon" :src="it.icon" width="16" height="16" class="icon" />
+                  <span v-else class="icon-emoji">{{ it.isDirectory ? '📁' : '📄' }}</span>
+                  <span class="preview-name">{{ it.name }}</span>
+                  <span v-if="it.isDirectory && it.childCount != null" class="preview-meta">
+                    {{ it.childCount }} 项
+                  </span>
+                </div>
+              </div>
+              <div v-else class="preview-item" :title="block.item.name">
+                <img v-if="block.item.icon" :src="block.item.icon" width="16" height="16" class="icon" />
+                <span v-else class="icon-emoji">{{ block.item.isDirectory ? '📁' : '📄' }}</span>
+                <span class="preview-name">{{ block.item.name }}</span>
+                <span v-if="block.item.isDirectory && block.item.childCount != null" class="preview-meta">
+                  {{ block.item.childCount }} 项
+                </span>
+              </div>
+            </template>
+          </div>
         </aside>
         </div>
       </div>
@@ -2623,6 +2673,39 @@ button:disabled {
   flex-shrink: 0;
   font-size: 11px;
   color: var(--text-dim);
+}
+/* ===== 预览栏里的分组 ===== */
+/* 和主列表的组框同一套表现:彩色描边 + 组名带颜色。
+   预览栏窄(260px),所以字号和间距比主列表小一号。 */
+.preview-group {
+  margin: 2px 6px 3px;
+  border: 1px solid;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.preview-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 6px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.preview-group-name {
+  font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.preview-group-count {
+  font-size: 10px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.preview-group .preview-item {
+  padding-left: 8px;
 }
 
 /* ===== 路径栏 ===== */
