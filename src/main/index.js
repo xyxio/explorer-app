@@ -394,15 +394,20 @@ app.whenReady().then(createWindow)
 // 为什么不放浏览器的本地存储:那是跟窗口用户目录走的,清缓存/换机器/重装就没了。
 // 放 exe 旁边,备份程序目录就等于备份了排序,也能同时留多套。
 //
-// 开发时(没打包)exe 是 node_modules\electron\dist\electron.exe,
-// 但 app.getAppPath() 指向项目根(有 package.json 的那层),正好是预期的位置。
-// 打包后 app.getAppPath() 会指向 asar 内部(只读),所以要先判断再取:
-//   - 打包后:process.execPath 是 xxx.exe,取它所在的目录
-//   - 开发时:app.getAppPath() 是项目根
-const isPackaged = app.isPackaged
-const ORDERS_DIR = isPackaged
-    ? join(dirname(process.execPath), 'orders')   // 打包后:exe 同目录
-    : join(app.getAppPath(), 'orders')            // 开发时:项目根
+// 三种运行形态要分别找"程序真正所在的位置":
+//   1. 开发时      -> app.getAppPath() 是项目根
+//   2. portable 版 -> electron-builder 注入 PORTABLE_EXECUTABLE_DIR,
+//                     指向**真正的 exe 所在目录**
+//                     (portable exe 运行时会把内容解压到 %TEMP%,
+//                      process.execPath 指向临时目录 —— 不能拿它当程序位置,
+//                      否则 orders 会写进临时目录,关掉就丢)
+//   3. 其它打包形态 -> process.execPath 的目录
+const PROGRAM_DIR = process.env.PORTABLE_EXECUTABLE_DIR
+    ? process.env.PORTABLE_EXECUTABLE_DIR
+    : app.isPackaged
+        ? dirname(process.execPath)
+        : app.getAppPath()
+const ORDERS_DIR = join(PROGRAM_DIR, 'orders')
 // 文件名就是方案名。限定字符集,免得用户输入 / \\ : 之类把路径搞坏
 const SCHEME_RE = /^[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5 \-]{0,39}$/
 

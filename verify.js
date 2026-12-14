@@ -470,7 +470,13 @@ const findFreeName = async (dir, name, existing) => {
     // 不再用 localStorage —— 它跟窗口用户目录走，清缓存/换机器就没了，而且只能存一套
     check('渲染层不再用 localStorage', !appSrc.includes('localStorage'))
     check('主进程有 orders 目录', mainSrc.includes('ORDERS_DIR'))
-    check('orders 在项目目录下', mainSrc.includes("join(app.getAppPath(), 'orders')"))
+    // orders 跟着"程序真正所在的位置"走：
+    //   portable exe -> PORTABLE_EXECUTABLE_DIR（真正的 exe 目录，不是 %TEMP%）
+    //   其它打包形态 -> process.execPath 所在目录
+    //   开发时       -> app.getAppPath()
+    check('orders 跟着程序目录', mainSrc.includes('const PROGRAM_DIR ='))
+    check('portable 用注入的环境变量', mainSrc.includes('PORTABLE_EXECUTABLE_DIR'))
+    check('orders 拼在程序目录下', mainSrc.includes("join(PROGRAM_DIR, 'orders')"))
     check('主进程有列方案', mainSrc.includes("ipcMain.handle('orders-list'"))
     check('主进程有读方案', mainSrc.includes("ipcMain.handle('orders-read'"))
     check('主进程有写方案', mainSrc.includes("ipcMain.handle('orders-write'"))
