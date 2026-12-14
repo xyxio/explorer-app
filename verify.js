@@ -632,6 +632,10 @@ const findFreeName = async (dir, name, existing) => {
     // 拖动中的视觉
     check('拖动的项半透明', /\.dragging[\s\S]{0,120}opacity/.test(appSrc))
     check('手柄是抓取光标', /\.drag-handle \{[\s\S]{0,300}cursor: grab/.test(appSrc))
+    // 手柄在整行最右端（修改时间之后），成为 grid 的第 4 列
+    check('grid 有四列含手柄列', appSrc.includes('grid-template-columns: 1fr 90px 130px 16px'))
+    check('列头补了手柄列占位', appSrc.includes('class="col-handle-gap"'))
+    check('手柄悬停选择器是行级', appSrc.includes('.file-list li:hover > .drag-handle'))
     // 手柄默认隐藏，悬停行才显现
     check('手柄默认隐藏', /\.drag-handle \{[\s\S]{0,300}opacity: 0/.test(appSrc))
     check('悬停行手柄显现', /:hover[\s\S]{0,60}> \.drag-handle[\s\S]{0,80}opacity: 1/.test(appSrc))
