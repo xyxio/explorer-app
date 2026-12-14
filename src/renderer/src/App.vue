@@ -746,56 +746,6 @@ const dropLineStyle = computed(() => {
   return { top: r.top + 'px', left, width }
 })
 
-// 某一项在当前位置能不能上移/下移。
-// 散项:看是不是列表头尾。
-// 组成员:还得看相邻那项是不是同组 —— 组边界就是它的边界,
-// 否则点了没反应会让人以为按钮坏了,不如直接置灰。
-const canMove = (item, dir) => {
-  const list = displayItems.value
-  const i = list.findIndex(x => x.fullPath === item.fullPath)
-  if (i < 0) return false
-  const j = i + dir
-  if (j < 0 || j >= list.length) return false
-  const g = groupOf(item)
-  if (g) return groupOf(list[j])?.id === g.id
-  return true
-}
-
-// 某一项往上/下挪一格。
-const moveItem = (item, dir) => {
-  const list = [...displayItems.value]
-  const i = list.findIndex(x => x.fullPath === item.fullPath)
-  if (i < 0) return
-
-  // 组成员只能在组内挪。
-  // 组的含义就是"这些项占一个排序位置",一旦换到组外的项身上,
-  // 这一项就脱离了框 —— 排序数组和分组数据会对不上,
-  // 界面上看是"边框里的东西跑出去了",很难理解。
-  // 想在整体上挪位置,用组菜单里的"整组上移/下移"。
-  const g = groupOf(item)
-  if (g) {
-    const j = i + dir
-    if (j < 0 || j >= list.length) return
-    // 相邻的那一项必须也是同一组的,才允许交换
-    if (groupOf(list[j])?.id !== g.id) return
-    const tmp = list[i]
-    list[i] = list[j]
-    list[j] = tmp
-    schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: list.map(x => x.name) }
-    saveScheme()
-    return
-  }
-
-  const j = i + dir
-  if (j < 0 || j >= list.length) return // 已经在头/尾,不动
-  const tmp = list[i]
-  list[i] = list[j]
-  list[j] = tmp
-  // 直接用交换后的顺序落盘,不走 syncOrderFromDisplay ——
-  // 那个读的是 displayItems,而 displayItems 还没重新算,会拿到旧顺序
-  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: list.map(x => x.name) }
-  saveScheme()
-}
 
 // ===== 目录树相关状态 =====
 const drives = ref([]) // 本机所有盘符(树的最顶层),来自主进程 list-drives
@@ -1311,15 +1261,12 @@ const onItemContextMenu = (e, item) => {
   }
 
   // 单选
-  const isCustom = sortMode.value === 'custom'
   const ownGroup = groupOf(item)
   const base = [
     { key: 'open', label: item.isDirectory ? '打开' : '用默认程序打开' },
     { separator: true },
-    // 已经在头/尾、或者到了组边界时置灰,点了也没用
-    { key: 'move-up', label: '上移', disabled: !isCustom || !canMove(item, -1) },
-    { key: 'move-down', label: '下移', disabled: !isCustom || !canMove(item, 1) },
-    { separator: true },
+    // 调整顺序统一走"排列模式"拖动 —— 右键上移/下移已去掉。
+    // 拖动能一次挪很远，也比一格一格点快得多
     { key: 'rename', label: '重命名' },
     { key: 'copy', label: '复制' },
     { key: 'cut', label: '剪切' }
@@ -1395,9 +1342,6 @@ const onMenuSelect = (key) => {
     case 'new-folder': return askCreate('folder')
     case 'new-file': return askCreate('file')
     case 'paste': return doPaste()
-    // 自定义排序下的单项挪动
-    case 'move-up': return moveItem(item, -1)
-    case 'move-down': return moveItem(item, 1)
     // 分组
     case 'make-group':
       return askInput('给这一组起个名字', '新分组', (val) => {
