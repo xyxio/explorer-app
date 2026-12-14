@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api',{
     readDir: (dirPath, show) => ipcRenderer.invoke('read-dir',dirPath,show),
     getParentPath: (dirPath) => ipcRenderer.invoke('parent-path',dirPath), 
     openFile: (filePath) => ipcRenderer.invoke('open-file',filePath),
+    // 启动时命令行带的路径(来自文件夹右键"用资源管理器打开")
+    startupPath: () => ipcRenderer.invoke('startup-path'),
     // 枚举本机所有可用盘符,无参数
     listDrives: () => ipcRenderer.invoke('list-drives'),
 

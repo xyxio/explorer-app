@@ -1657,8 +1657,16 @@ onMounted(async () => {
   } catch (e) {
     errorMsg.value = '枚举盘符失败:' + (e?.message || e)
   }
+  // 如果是从"右键文件夹 -> 用资源管理器打开"启动的,
+  // 命令行会带一个路径,直接打开它而不是默认目录
+  let startup = ''
+  try {
+    startup = await window.api.startupPath()
+  } catch {
+    // 拿不到就当没带路径,用默认目录
+  }
   // 盘符直接平铺在树顶层,不需要额外展开动作
-  loadDir()
+  loadDir(startup || undefined)
 })
 
 // 让树自动展开到指定路径(当前路径在树里要能看到),逐级往下补子项

@@ -10,9 +10,9 @@ import {app,BrowserWindow,ipcMain,shell,Menu} from 'electron'
 // dirname具体到路径而不是文件名(即取上一级)
 // extname 全称extraname,输个名字即可截取拓展名
 // basename 只取文件名部分(含扩展名),用于重命名和生成重名副本
-import {join, dirname, extname, basename} from 'node:path' 
+import {join, dirname, extname, basename, resolve} from 'node:path' 
 import { readdir } from 'node:fs/promises' // 异步读目录,调用后返回的是promise,能被await
-import { accessSync, constants } from 'node:fs' // 同步版本,用于盘符检查(一次判断是否存在,不需要异步)
+import { accessSync, constants, existsSync, statSync } from 'node:fs' // 同步版本,用于盘符检查(一次判断是否存在,不需要异步)
 // 文件操作要用到的异步 API:
 // mkdir 建目录, writeFile 写文件, rename 改名/移动, cp 复制(可递归), rm 删除
 // stat 查文件信息(判断存在、大小、类型)
@@ -239,6 +239,29 @@ const createWindow = () => {
 ipcMain.handle('open-file',async (e,filePath) => {
     return await shell.openPath(filePath)
 })
+
+// 启动参数里带的路径。
+// 资源管理器被当"文件夹关联程序"调用时,Windows 会把要打开的路径放在命令行:
+//   "资源管理器.exe" "D:\DSH\某文件夹"
+// 取第一个"看起来像路径"的参数。
+// 注意:argv[0] 是可执行文件,argv[1] 才可能是路径;开发时 argv[1] 是 "." 之类,要排除。
+const getStartupPath = () => {
+    const args = process.argv.slice(1)
+    for (const a of args) {
+        if (!a || a.startsWith('-')) continue
+        // 开发模式下 Electron 会带一个 "." 表示"加载当前目录",那不是用户想打开的路径
+        if (a === '.' || a === './') continue
+        // 只要"存在的目录"或盘符根;不存在就跳过(可能是别的参数)
+        try {
+            if (existsSync(a)) {
+                const st = statSync(a)
+                if (st.isDirectory()) return resolve(a) // 转成绝对路径,后面树能对上
+            }
+        } catch {} // 权限不够之类,当它不是路径
+    }
+    return ''
+}
+ipcMain.handle('startup-path', () => getStartupPath())
 
 // ==================== 文件操作 ====================
 // 设计原则:
