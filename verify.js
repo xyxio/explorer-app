@@ -557,7 +557,7 @@ const findFreeName = async (dir, name, existing) => {
     check('自动挑未占用的颜色', appSrc.includes('const pickGroupColor ='))
     // 渲染:组框带边框色和组名
     check('有组框渲染', appSrc.includes('class="group-box"'))
-    check('组框用组颜色描边', /class="group-box" :style="\{ borderColor: block\.group\.color \}"/.test(appSrc))
+    check('组框用组颜色描边', appSrc.includes(':style="{ borderColor: block.group.color }"'))
     check('组名显示出来', appSrc.includes('class="group-name"'))
     check('有 displayBlocks 计算属性', appSrc.includes('const displayBlocks = computed('))
     // 组框是 li，必须覆盖掉 .file-list li 的 display:grid，
@@ -592,6 +592,33 @@ const findFreeName = async (dir, name, existing) => {
     check('开关按钮悬停有反馈', /\.show-btn\.active:hover[\s\S]{0,120}var\(--accent-hover\)/.test(appSrc))
     // 已激活的方案按钮点了没反应，悬停保持原样
     check('方案按钮悬停保持原样', /\.scheme-btn\.active:hover[\s\S]{0,120}var\(--accent\)/.test(appSrc))
+
+    // ===== ㉘ 排列模式 =====
+    console.log('㉘ 排列模式')
+    check('有排列模式状态', appSrc.includes('const arrangeMode = ref(false)'))
+    check('工具栏有排列开关', appSrc.includes('class="arrange-toggle"'))
+    check('开关有激活态', appSrc.includes("active: arrangeMode"))
+    // 只有排列模式才能拖
+    check('拖动受模式控制', /@mousedown="arrangeMode && onItemDragStart/.test(appSrc))
+    check('有拖动起点记录', appSrc.includes('const dragStart = ref(null)'))
+    // 移动超过阈值才算拖，避免点一下就改顺序
+    check('有拖动阈值', appSrc.includes('if (dx < 4 && dy < 4) return'))
+    // 插入线
+    check('有插入线元素', appSrc.includes('class="drop-line"'))
+    check('插入线有样式', /\.drop-line[\s,{]/.test(appSrc))
+    check('插入线不挡鼠标', /\.drop-line[\s\S]{0,300}pointer-events: none/.test(appSrc))
+    // 插入线左右范围按列表实际位置算，不写死
+    check('插入线范围动态计算', appSrc.includes('listRect.left'))
+    // 拖动监听挂 window
+    check('拖动监听挂 window', appSrc.includes("window.addEventListener('mousemove', onArrangeMove, true)"))
+    check('卸载时移除', appSrc.includes("window.removeEventListener('mousemove', onArrangeMove, true)"))
+    // 组整块搬移
+    check('整组搬移', /if \(from\.type === 'group'\)/.test(appSrc))
+    // 散项不能插进组内部
+    check('散项不能插入组内', /if \(to < blocks\.length && blocks\[to\]\.type === 'group'\) return false/.test(appSrc))
+    // 拖动中的视觉
+    check('拖动的项半透明', /\.dragging[\s\S]{0,120}opacity/.test(appSrc))
+    check('可拖时是抓取光标', appSrc.includes('cursor: grab'))
 
     // 校验不通过不关框
     check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))

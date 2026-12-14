@@ -513,6 +513,186 @@ const ensureOrderBaseline = () => {
   syncOrderFromDisplay()
 }
 
+// ===== 排列模式 =====
+// 进入后可以按住文件拖动改变位置,松手插入。
+// 为什么做成"模式"而不是随时可拖:普通浏览时用户可能会误碰,
+// 而拖拽一旦触发就会改变排序数据,撤销不回来。模式开关给了一道闸。
+//
+// 拖动的是什么:
+//   - 散项           -> 拖它自己
+//   - 组成员         -> 拖整个组(整组一起动,组不能拆开)
+// 拖到哪:
+//   - 散项可以插到列表任意位置(但插不进组内部,那段是组的私有区间)
+//   - 组成员只能插到同一组内部的其他位置
+const arrangeMode = ref(false)
+
+// 当前正在拖的东西:{ type: 'item'|'group', name?, groupId? }
+const dragPayload = ref(null)
+// 插入线的位置:在哪个块前面插入。null 表示不在拖动
+const dropIndex = ref(null)
+
+const setArrangeMode = (v) => {
+  arrangeMode.value = v
+  if (!v) {
+    dragPayload.value = null
+    dropIndex.value = null
+  }
+  // 进排列模式时清掉选中,免得选中态和拖动态的视觉混在一起分不清
+  if (v) clearSelection()
+}
+
+// 某一项是不是"可拖"的(排列模式下才有意义)
+const canDrag = () => arrangeMode.value
+
+// 按下某一项:开始拖
+const onItemDragStart = (e, item) => {
+  if (!arrangeMode.value) return
+  const g = groupOf(item)
+  if (g) {
+    dragPayload.value = { type: 'group', groupId: g.id, groupName: g.name }
+  } else {
+    dragPayload.value = { type: 'item', name: item.name }
+  }
+  // 记下起点,真正的拖动判定在 document 的 mousemove 里做
+  dragStart.value = { x: e.clientX, y: e.clientY, moved: false }
+}
+
+// 拖动起点。moved 用来区分"点一下"和"真的拖了"——
+// 没拖动就不该改变顺序,否则点一下就乱序很烦人
+const dragStart = ref(null)
+
+// 块级元素在视口里的上边界,给插入线定位用
+const blockEls = {}
+const bindBlock = (bi) => (el) => {
+  if (el) blockEls[bi] = el
+}
+
+// 根据鼠标位置算出应该插到第几个块之前。
+// 用块的垂直中线判断:鼠标在中线上方 -> 插到这块之前,否则之后。
+const calcDropIndex = (clientY) => {
+  const blocks = displayBlocks.value
+  for (let i = 0; i < blocks.length; i++) {
+    const el = blockEls[i]
+    if (!el) continue
+    const r = el.getBoundingClientRect()
+    if (clientY < r.top + r.height / 2) return i
+  }
+  return blocks.length // 拖到最后面
+}
+
+// 拖到某个位置能不能成立。不能的话不显示插入线,松手也不动
+const canDropAt = (from, to) => {
+  if (!from) return false
+  const blocks = displayBlocks.value
+  if (from.type === 'group') {
+    // 组只能整块挪,插到任意非自身位置都行
+    const myBlockIdx = blocks.findIndex(b => b.type === 'group' && b.group.id === from.groupId)
+    if (myBlockIdx < 0) return false
+    // 插到自己身上(前或后)不算变化
+    return to !== myBlockIdx && to !== myBlockIdx + 1
+  }
+  // 散项:不能插到组内部(组是连续区间,插进去等于拆组)
+  const myBlockIdx = blocks.findIndex(b => b.type === 'item' && b.item.name === from.name)
+  if (myBlockIdx < 0) return false
+  if (to === myBlockIdx || to === myBlockIdx + 1) return false
+  // to 落在哪个块前面。如果那个块是组,就说明要插进组里 —— 不允许
+  // (to === blocks.length 表示插到最后,那是列表末尾,允许)
+  if (to < blocks.length && blocks[to].type === 'group') return false
+  return true
+}
+
+// 松手:把拖的东西落到目标位置
+const dropAt = (to) => {
+  const from = dragPayload.value
+  if (!from || !canDropAt(from, to)) return
+
+  const blocks = displayBlocks.value
+  const order = currentOrder.value.slice()
+
+  if (from.type === 'group') {
+    // 整组搬移:把组占的那一串名字整体摘出来,插到目标块的位置
+    const g = currentGroups.value.find(x => x.id === from.groupId)
+    if (!g) return
+    const members = order.filter(n => g.items.includes(n))
+    const rest = order.filter(n => !g.items.includes(n))
+    // 算插入点在 rest 里的下标:目标块之前的所有名字数量
+    let insertAt = 0
+    for (let i = 0; i < to; i++) {
+      const b = blocks[i]
+      if (b.type === 'item') insertAt++
+      else insertAt += b.items.length
+    }
+    // 目标块在组自己后面时,摘掉组会让下标前移,要减掉组占的长度
+    const myBlockIdx = blocks.findIndex(b => b.type === 'group' && b.group.id === from.groupId)
+    if (to > myBlockIdx) insertAt -= members.length
+    rest.splice(Math.max(0, Math.min(insertAt, rest.length)), 0, ...members)
+    schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: rest }
+    saveScheme()
+    return
+  }
+
+  // 散项搬移
+  const g = groupOfName.value.get(from.name)
+  if (g) return // 组成员走上面的分支,不该到这
+  const rest = order.filter(n => n !== from.name)
+  let insertAt = 0
+  for (let i = 0; i < to; i++) {
+    const b = blocks[i]
+    if (b.type === 'item') insertAt++
+    else insertAt += b.items.length
+  }
+  const myBlockIdx = blocks.findIndex(b => b.type === 'item' && b.item.name === from.name)
+  if (to > myBlockIdx) insertAt -= 1
+  rest.splice(Math.max(0, Math.min(insertAt, rest.length)), 0, from.name)
+  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: rest }
+  saveScheme()
+}
+
+// 拖动中的 document 级监听(挂 window,拖出窗口边界也收得到)
+const onArrangeMove = (e) => {
+  if (!arrangeMode.value || !dragPayload.value || !dragStart.value) return
+  // 移动超过 4px 才算真的在拖,避免点一下就把顺序改了
+  if (!dragStart.value.moved) {
+    const dx = Math.abs(e.clientX - dragStart.value.x)
+    const dy = Math.abs(e.clientY - dragStart.value.y)
+    if (dx < 4 && dy < 4) return
+    dragStart.value = { ...dragStart.value, moved: true }
+  }
+  e.preventDefault()
+  const to = calcDropIndex(e.clientY)
+  dropIndex.value = canDropAt(dragPayload.value, to) ? to : null
+}
+
+const onArrangeUp = () => {
+  if (!arrangeMode.value) return
+  if (dragStart.value?.moved && dropIndex.value !== null) dropAt(dropIndex.value)
+  dragPayload.value = null
+  dragStart.value = null
+  dropIndex.value = null
+}
+
+// 插入线的样式:定位到目标块的上边界,左右范围跟列表对齐
+const dropLineStyle = computed(() => {
+  if (dropIndex.value === null) return null
+  const blocks = displayBlocks.value
+  // 左右范围取列表的实际位置 —— 侧边栏收/展时宽度会变,写死会错位
+  const listRect = listEl.value ? listEl.value.getBoundingClientRect() : null
+  const left = listRect ? Math.round(listRect.left) + 'px' : '0'
+  const width = listRect ? Math.round(listRect.width) + 'px' : '100%'
+
+  // 插在最后:贴最后一个块的下边界
+  if (dropIndex.value >= blocks.length) {
+    const last = blockEls[blocks.length - 1]
+    if (!last) return null
+    const r = last.getBoundingClientRect()
+    return { top: r.bottom + 'px', left, width }
+  }
+  const el = blockEls[dropIndex.value]
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  return { top: r.top + 'px', left, width }
+})
+
 // 某一项在当前位置能不能上移/下移。
 // 散项:看是不是列表头尾。
 // 组成员:还得看相邻那项是不是同组 —— 组边界就是它的边界,
@@ -739,10 +919,15 @@ onMounted(() => {
   // 用捕获阶段,避免被其他元素的 stopPropagation 挡住
   window.addEventListener('mousemove', onWindowMouseMove, true)
   window.addEventListener('mouseup', onWindowMouseUp, true)
+  // 排列模式的拖拽也挂 window:拖出列表区域(甚至拖出窗口)时仍然要跟手
+  window.addEventListener('mousemove', onArrangeMove, true)
+  window.addEventListener('mouseup', onArrangeUp, true)
 })
 onUnmounted(() => {
   window.removeEventListener('mousemove', onWindowMouseMove, true)
   window.removeEventListener('mouseup', onWindowMouseUp, true)
+  window.removeEventListener('mousemove', onArrangeMove, true)
+  window.removeEventListener('mouseup', onArrangeUp, true)
 })
 
 // 框选矩形的样式(位置和大小),直接绑到 style 上
@@ -1553,6 +1738,17 @@ const revealPath = async path => {
               ＋
             </button>
           </div>
+          <!-- 排列模式开关:进入后可以拖动文件改位置。
+               做成开关而不是"随时能拖":普通浏览时误碰会改掉排序,撤销不回来。 -->
+          <button
+            type="button"
+            class="arrange-toggle"
+            :class="{ active: arrangeMode }"
+            :title="arrangeMode ? '退出排列模式' : '进入排列模式:拖动文件调整顺序'"
+            @click="setArrangeMode(!arrangeMode)"
+          >
+            {{ arrangeMode ? '完成排列' : '排列' }}
+          </button>
           <!-- 隐藏文件开关:三类各一个按钮,亮蓝 = 显示,暗色 = 隐藏。
                风格和左边的方案按钮统一,这样工具栏看起来是一整排控件。 -->
           <div class="show-switch" v-if="displayItems.length || showFlags.hidden || showFlags.system || showFlags.dot">
@@ -1610,8 +1806,19 @@ const revealPath = async path => {
               <!-- 组:外层一圈彩色边框,顶部一条带组名的小标签。
                    组操作全部从这条横幅的右键进 —— 组内项目右键只做文件操作,
                    免得同一个菜单里混着"这一项的"和"这个组的"两套语义 -->
-              <li v-if="block.type === 'group'" class="group-box" :style="{ borderColor: block.group.color }">
-                <div class="group-head" @contextmenu.prevent="onGroupContextMenu($event, block.group)">
+              <li
+                v-if="block.type === 'group'"
+                class="group-box"
+                :class="{ dragging: dragPayload?.type === 'group' && dragPayload.groupId === block.group.id }"
+                :style="{ borderColor: block.group.color }"
+                :ref="bindBlock(bi)"
+              >
+                <div
+                  class="group-head"
+                  :class="{ 'drag-handle': arrangeMode }"
+                  @contextmenu.prevent="onGroupContextMenu($event, block.group)"
+                  @mousedown="arrangeMode && onItemDragStart($event, block.items[0])"
+                >
                   <span class="group-name" :style="{ color: block.group.color }">
                     {{ block.group.name }}
                   </span>
@@ -1623,10 +1830,11 @@ const revealPath = async path => {
                     :key="item.fullPath"
                     class="row"
                     :data-path="item.fullPath"
-                    :class="{ selected: selectedPaths.has(item.fullPath) }"
+                    :class="{ selected: selectedPaths.has(item.fullPath), 'drag-handle': arrangeMode }"
                     @click="selectItem(item, $event)"
                     @dblclick="openItem(item)"
                     @contextmenu="onItemContextMenu($event, item)"
+                    @mousedown="arrangeMode && onItemDragStart($event, item)"
                   >
                     <span class="col-name">
                       <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
@@ -1659,10 +1867,16 @@ const revealPath = async path => {
               <li
                 v-else
                 :data-path="block.item.fullPath"
-                :class="{ selected: selectedPaths.has(block.item.fullPath) }"
+                :class="{
+                  selected: selectedPaths.has(block.item.fullPath),
+                  dragging: dragPayload?.type === 'item' && dragPayload.name === block.item.name,
+                  'drag-handle': arrangeMode
+                }"
+                :ref="bindBlock(bi)"
                 @click="selectItem(block.item, $event)"
                 @dblclick="openItem(block.item)"
                 @contextmenu="onItemContextMenu($event, block.item)"
+                @mousedown="arrangeMode && onItemDragStart($event, block.item)"
               >
                 <span class="col-name">
                   <img v-if="block.item.icon" :src="block.item.icon" width="16" height="16" class="icon" />
@@ -1689,6 +1903,8 @@ const revealPath = async path => {
               </li>
             </template>
           </ul>
+          <!-- 排列模式下的插入线:一条横贯列表的蓝线,表示松手后会插到这里 -->
+          <div v-if="dropLineStyle" class="drop-line" :style="dropLineStyle"></div>
           <!-- 列表区域大片空白也要能右键,所以给 ul 加一个撑满高度的容器 -->
           <div class="blank-filler" @contextmenu.prevent="onBlankContextMenu"></div>
         </div>
@@ -1967,6 +2183,49 @@ button:disabled {
 .scheme-add:hover {
   background: var(--bg-hover);
   border-color: var(--text-dim);
+}
+/* ===== 排列模式 ===== */
+/* 开关按钮。未进入时是普通描边,进入后强调色实心 */
+.arrange-toggle {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  margin-left: 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.arrange-toggle:hover:not(.active) {
+  background: var(--bg-hover);
+  border-color: var(--text-dim);
+}
+.arrange-toggle.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+/* 正在被拖的东西半透明,让用户知道"它正跟着鼠标" */
+.file-list li.dragging,
+.file-list li.group-box.dragging {
+  opacity: 0.45;
+}
+/* 插入线:一条横贯列表的蓝线,标出松手后会插到哪。
+   fixed 定位,坐标来自目标块的实际位置;pointer-events: none 免得挡住鼠标。
+   左右范围由 dropLineStyle 按 listEl 的实际位置算,不写死 ——
+   侧边栏收/展时列表宽度会变,写死会错位 */
+.drop-line {
+  position: fixed;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--accent);
+  z-index: 60;
+  pointer-events: none;
+  box-shadow: 0 0 4px var(--accent);
 }
 /* ===== 隐藏文件开关 ===== */
 /* 和方案切换器同一套视觉:分段控件 + 一个高亮块。
@@ -2394,6 +2653,19 @@ ul {
 .group-items .row.selected,
 .group-items .row.selected:hover {
   background: var(--bg-selected);
+}
+/* 排列模式下可拖的行/组头:抓取光标。
+   写在最后 —— .group-items .row 和 .file-list li 的 cursor: pointer 在前面,
+   同优先级时后定义的生效,所以要压住它们。 */
+.file-list li.drag-handle,
+.group-items .row.drag-handle,
+.group-head.drag-handle {
+  cursor: grab;
+}
+.file-list li.drag-handle:active,
+.group-items .row.drag-handle:active,
+.group-head.drag-handle:active {
+  cursor: grabbing;
 }
 .group-items .row .icon {
   vertical-align: middle;
