@@ -618,7 +618,10 @@ const findFreeName = async (dir, name, existing) => {
     // 组整块搬移
     check('整组搬移', /if \(from\.type === 'group'\)/.test(appSrc))
     // 散项不能插进组内部
-    check('散项不能插入组内', /if \(to < blocks\.length && blocks\[to\]\.type === 'group'\) return false/.test(appSrc))
+    // 组在 blocks 里是一个整块，所以 to 指向组块 = "插到组前面"，是合法位置。
+    // 之前写成"to 那块是组就拒绝"是错的：组在顶层时拖散项到最上面会被误拒。
+    check('散项可拖到顶层组之前', !/blocks\[to\]\.type === 'group'\) return false/.test(appSrc))
+    check('散项不能拖到自身前后', appSrc.includes('if (to === myBlockIdx || to === myBlockIdx + 1) return false'))
     // 拖动中的视觉
     check('拖动的项半透明', /\.dragging[\s\S]{0,120}opacity/.test(appSrc))
     check('可拖时是抓取光标', appSrc.includes('cursor: grab'))

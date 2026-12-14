@@ -617,9 +617,11 @@ const canDropAt = (from, to) => {
   const myBlockIdx = blocks.findIndex(b => b.type === 'item' && b.item.name === from.name)
   if (myBlockIdx < 0) return false
   if (to === myBlockIdx || to === myBlockIdx + 1) return false
-  // to 落在哪个块前面。如果那个块是组,就说明要插进组里 —— 不允许
-  // (to === blocks.length 表示插到最后,那是列表末尾,允许)
-  if (to < blocks.length && blocks[to].type === 'group') return false
+  // 没有别的限制。
+  // 注意:组在 blocks 里是"一个块",所以 to 指向组块 = "插到组前面",
+  // 同样是组外部的位置,合法。
+  // 之前写成"to 那块是组就拒绝"是错的 —— 组在列表顶层时,
+  // 拖任何散项到最上面都会被拒(最顶端对应的插入点恰好是组块本身)。
   return true
 }
 
