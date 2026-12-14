@@ -656,6 +656,8 @@ const findFreeName = async (dir, name, existing) => {
     check('有横向容器', appSrc.includes('class="list-row"'))
     check('横向容器横排', /\.list-row[\s\S]{0,150}flex-direction: row/.test(appSrc))
     check('.list 保持纵向', /\.list \{[\s\S]{0,200}flex-direction: column/.test(appSrc))
+    // 列表宽度上限半屏，避免窗口很宽时列被拉到最右边
+    check('列表宽度上限半屏', /\.list-body \{[\s\S]{0,200}max-width: 50vw/.test(appSrc))
 
     // 校验不通过不关框
     check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))

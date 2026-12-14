@@ -2401,9 +2401,13 @@ button:disabled {
   border-color: var(--accent-hover);
 }
 /* 列表容器:包住 ul 和下方空白区,框选在这一层起。
-   position: relative 只是给框选矩形做参照,矩形本身是 fixed 的 */
+   position: relative 只是给框选矩形做参照,矩形本身是 fixed 的。
+   宽度上限 50vw:窗口很宽时列表列被拉到最右边会很难看,
+   半屏以内就够了,右边留白。min-width:0 让它在窗口变窄时能被压缩 */
 .list-body {
   flex: 1;
+  min-width: 0;
+  max-width: 50vw;
   min-height: 0;
   display: flex;
   flex-direction: column;
