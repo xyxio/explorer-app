@@ -456,7 +456,60 @@ const makeGroup = (name) => {
   setGroups([...cleaned, group])
 }
 
+// ===== 组成员增删 =====
+
+// 把选中的项加进一个已有的组。
+// 新成员追加到组末尾,组整体位置不变 ——
+// 用户的心智是"这几项现在归属这个组",不是"组要挪位置"。
+const addToGroup = (targetGroup) => {
+  const picked = selectedItems.value
+  if (picked.length === 0 || !targetGroup) return
+  const names = picked.map(x => x.name)
+  if (currentOrder.value.length === 0) syncOrderFromDisplay()
+
+  // 已经在目标组里的不用重复加;同时在别的组里的要先摘出来
+  const alreadyIn = new Set(targetGroup.items)
+  const toAdd = names.filter(n => !alreadyIn.has(n))
+  if (toAdd.length === 0) return
+
+  // 其它组里如果有这些名字,先摘掉(一个名字不能同时属于两个组)
+  let groups = currentGroups.value.map(g =>
+    g.id === targetGroup.id ? g : { ...g, items: g.items.filter(x => !toAdd.includes(x)) }
+  ).filter(g => g.items.length > 0)
+
+  // 目标组:在末尾追加上新成员
+  groups = groups.map(g =>
+    g.id === targetGroup.id ? { ...g, items: [...g.items, ...toAdd] } : g
+  )
+
+  // 顺序数组也要把新成员挪到组末尾,否则它们会散在别处 ——
+  // 组必须连续,这是"组占一个排序位置"的实现方式
+  const order = currentOrder.value.slice()
+  const g = groups.find(x => x.id === targetGroup.id)
+  const rest = order.filter(n => !g.items.includes(n))
+  const membersInOrder = order.filter(n => g.items.includes(n))
+  // 组在顺序里的第一个位置
+  const firstIdx = order.findIndex(n => g.items.includes(n))
+  const beforeG = firstIdx < 0 ? rest.length : order.slice(0, firstIdx).filter(n => !g.items.includes(n)).length
+  rest.splice(beforeG, 0, ...membersInOrder)
+
+  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: rest }
+  setGroups(groups)
+}
+
+// 把某一项从组里移出来,留在原位变成普通项。
+// 顺序数组不动 —— 它原来就在那个位置,只是不再属于组了。
+const removeFromGroup = (group, item) => {
+  if (!group || !item) return
+  const groups = currentGroups.value
+    .map(g => (g.id === group.id ? { ...g, items: g.items.filter(n => n !== item.name) } : g))
+    // 组里最后一项被移走后,这个组就空了,直接删掉
+    .filter(g => g.items.length > 0)
+  setGroups(groups)
+}
+
 // 解散一个组:组成员留在原地,只是不再归组
+
 const ungroup = (group) => {
   setGroups(currentGroups.value.filter(g => g.id !== group.id))
 }
@@ -1178,27 +1231,37 @@ const onItemContextMenu = (e, item) => {
   menuPos.value = { x: e.clientX, y: e.clientY }
 
   const picked = selectedItems.value
+  // 当前文件夹里有哪些已存在的组 —— 有组才给"加入现有分组"入口
+  const groups = currentGroups.value
 
   // 选中多个时走批量菜单。单文件才有的动作(打开/重命名/上移下移)对多选没意义
   if (picked.length > 1) {
     const n = picked.length
-    menuItems.value = [
+    const items = [
       // 分组:框选/多选的主要用途之一,放最上面。
       // 已在一组里的多选也允许"再归一组",相当于把这几项拆出去 —— 比不给入口好
-      { key: 'make-group', label: `把选中的 ${n} 项归为一组…` },
+      { key: 'make-group', label: `把选中的 ${n} 项归为一组…` }
+    ]
+    // 已经有组了才给"加入现有分组"。点进去再选哪个组(二级列表)
+    if (groups.length > 0) {
+      items.push({ key: 'add-to-group', label: `把选中的 ${n} 项加入分组…` })
+    }
+    items.push(
       { separator: true },
       { key: 'copy-many', label: `复制这 ${n} 项` },
       { key: 'cut-many', label: `剪切这 ${n} 项` },
       { separator: true },
       { key: 'trash-many', label: `删除这 ${n} 项(到回收站)`, danger: true }
-    ]
+    )
+    menuItems.value = items
     groupTarget.value = null
     menuShow.value = true
     return
   }
 
-  // 单选:只有文件操作。组操作统一从组头横幅的右键进,这里不再混
+  // 单选
   const isCustom = sortMode.value === 'custom'
+  const ownGroup = groupOf(item)
   const base = [
     { key: 'open', label: item.isDirectory ? '打开' : '用默认程序打开' },
     { separator: true },
@@ -1208,11 +1271,17 @@ const onItemContextMenu = (e, item) => {
     { separator: true },
     { key: 'rename', label: '重命名' },
     { key: 'copy', label: '复制' },
-    { key: 'cut', label: '剪切' },
-    { separator: true },
-    { key: 'trash', label: '删除(到回收站)', danger: true }
+    { key: 'cut', label: '剪切' }
   ]
-  groupTarget.value = null
+  // 是组成员 -> 给"移出分组";不是组成员且有别的组 -> 给"加入分组"
+  if (ownGroup) {
+    base.push({ separator: true }, { key: 'remove-from-group', label: `移出分组「${ownGroup.name}」` })
+  } else if (groups.length > 0) {
+    base.push({ separator: true }, { key: 'add-to-group', label: '加入分组…' })
+  }
+  base.push({ separator: true }, { key: 'trash', label: '删除(到回收站)', danger: true })
+
+  groupTarget.value = ownGroup || null
   menuItems.value = base
   menuShow.value = true
 }
@@ -1251,6 +1320,13 @@ const onTreeBlankContextMenu = (e) => {
 const onMenuSelect = (key) => {
   const item = menuTarget.value
   menuShow.value = false
+  // "选一个组"的菜单项:key 形如 pick-group:g1
+  if (key.startsWith('pick-group:')) {
+    const gid = key.slice('pick-group:'.length)
+    const g = currentGroups.value.find(x => x.id === gid)
+    if (g) addToGroup(g)
+    return
+  }
   switch (key) {
     case 'open': return item.isDirectory ? loadDir(item.fullPath) : openItem(item)
     case 'rename': return askRename(item)
@@ -1288,6 +1364,9 @@ const onMenuSelect = (key) => {
     // 改组名和改颜色走内嵌表单,由 onMenuFormSubmit 处理
     case 'group-up': return moveGroup(groupTarget.value, -1)
     case 'group-down': return moveGroup(groupTarget.value, 1)
+    // 组成员增删
+    case 'add-to-group': return openAddToGroupMenu()
+    case 'remove-from-group': return removeFromGroup(groupTarget.value, item)
     // 方案操作:来自右键方案按钮
     case 'scheme-delete': return deleteSchemeByName(schemeEditTarget.value)
     case 'group-ungroup': return ungroup(groupTarget.value)
@@ -1295,6 +1374,19 @@ const onMenuSelect = (key) => {
     case 'tree-collapse': return collapseAll()
     case 'tree-expand': return expandAll()
   }
+}
+
+// 点"加入分组…"后换一份菜单内容:列出当前文件夹所有组,点哪个加进哪个。
+// 和组菜单一样是"换内容"而不是弹第二层浮层,少一层浮层、位置也不用重算。
+const openAddToGroupMenu = async () => {
+  const groups = currentGroups.value
+  if (!groups.length) return
+  await nextTick() // 先让"关闭"生效,否则同一 tick 里 false→true 被 Vue 当成没变
+  menuItems.value = groups.map(g => ({
+    key: `pick-group:${g.id}`,
+    label: `${g.name}（${g.items.length} 项）`
+  }))
+  menuShow.value = true
 }
 
 // 菜单内嵌表单提交。两种情况:改组 / 改方案名。
