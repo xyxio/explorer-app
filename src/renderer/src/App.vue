@@ -850,8 +850,10 @@ const cancelEditPath = () => {
 const treeBusy = ref(false) // 全展开可能读很多目录,期间禁用按钮
 
 // 侧边栏是否收起(整栏隐藏,不是节点折叠)
-// 收起后左侧只留一条窄边,点上面的箭头展开
-const sidebarCollapsed = ref(false)
+// 收起后左侧只留一条窄边,点上面的箭头展开。
+// 默认收起:绝大多数操作都在右边列表里完成,树只在跳目录时才用得上,
+// 一打开就占着一大块宽度不划算。
+const sidebarCollapsed = ref(true)
 const toggleSidebar = () => {
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
