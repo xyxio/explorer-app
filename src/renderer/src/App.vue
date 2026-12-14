@@ -543,20 +543,6 @@ const drives = ref([]) // 本机所有盘符(树的最顶层),来自主进程 li
 const treeOf = ref({}) // 已展开节点的子项,键是目录完整路径。没展开的路径这里就没有记录
 const expandedSet = ref(new Set()) // 记录哪些节点是展开的,用 Set 判断"在不在"比数组快
 
-// 树的根节点:此电脑
-const computerNode = { path: COMPUTER, name: '此电脑', isDirectory: true }
-// 它的子项就是盘符。TreeNode 里 childrenOf(path) 取子项,
-// 所以这里单独给一个函数,盘符直接从 drives 里取,不用走主进程读目录。
-const computerChildrenOf = (path) =>
-  isComputer(path) ? drives.value.map(d => ({ ...d, depth: 1 })) : childrenOf(path)
-// 展开/收起"此电脑":它没有真实的目录可读,只是控制盘符显不显示
-const toggleComputer = (path) => {
-  const next = new Set(expandedSet.value)
-  if (next.has(path)) next.delete(path)
-  else next.add(path)
-  expandedSet.value = next
-}
-
 // 加载目录(target指的是完整路径)
 const loadDir = async target => {
   if (target) currentPath.value = target // 如果用户点击了新路径(target),将'当前路径'的值更新为新路径(target)
@@ -797,12 +783,15 @@ const sizeLabel = item => {
 const pathSegments = computed(() => {
   const full = currentPath.value
   if (!full) return []
-  // "此电脑"是虚拟目录,没有真实路径,地址栏只显示一段
+  // "此电脑"是虚拟目录,没有真实路径,地址栏只显示这一段
   if (isComputer(full)) return [{ label: '此电脑', path: COMPUTER }]
+  // 普通目录前面也补一段"此电脑":它是整棵树的根,
+  // 有了这一段就能一键退回盘符列表,不用先跑到树里去点。
+  const head = { label: '此电脑', path: COMPUTER }
   // 统一成正斜杠再切,Windows 两种都认,这样切分逻辑不用关心用户怎么输入的
   const norm = full.replace(/\//g, '\\')
   const parts = norm.split('\\').filter(Boolean) // 去掉空串(根目录后面的那个反斜杠会产生空串)
-  const out = []
+  const out = [head]
   let acc = ''
   for (const p of parts) {
     // 第一段是盘符(C:),后面要补反斜杠变成 C:\;其余段直接接在后面
@@ -1326,11 +1315,6 @@ const loadChildren = async path => {
 
 // 点展开/折叠箭头
 const toggleNode = async path => {
-  // "此电脑"的展开不涉及读盘,单独处理
-  if (isComputer(path)) {
-    toggleComputer(path)
-    return
-  }
   // Set 不是响应式的"增删即触发更新"类型,所以每次都要整份换新,否则界面不会刷新
   const next = new Set(expandedSet.value)
   if (next.has(path)) {
@@ -1359,8 +1343,7 @@ onMounted(async () => {
   } catch (e) {
     errorMsg.value = '枚举盘符失败:' + (e?.message || e)
   }
-  // "此电脑"默认展开,这样一打开就能看到盘符,不用先点一下三角
-  await toggleNode(COMPUTER)
+  // 盘符直接平铺在树顶层,不需要额外展开动作
   loadDir()
 })
 
@@ -1416,17 +1399,18 @@ const revealPath = async path => {
 
         <template v-if="!sidebarCollapsed">
           <ul class="tree-list" @contextmenu.self="onTreeBlankContextMenu">
-            <!-- 最顶层是"此电脑":展开它就是所有盘符。
-                 盘符不再平铺在根上,这样层级和原生资源管理器一致,
-                 也方便以后往里加"文档/下载"这类固定位置。 -->
-            <li>
+            <!-- 盘符直接平铺在树的最顶层。
+                 不放一个"此电脑"节点:树是用来快速跳目录的,
+                 多一层根节点等于所有盘符都要多点一次。
+                 "此电脑"仍保留在地址栏最前面,想回盘符列表点那一段就行。 -->
+            <li v-for="drive in drives" :key="drive.path">
               <TreeNode
-                :node="computerNode"
+                :node="drive"
                 :depth="0"
                 :current-path="currentPath"
                 :is-expanded="isExpanded"
-                :children-of="computerChildrenOf"
-                @toggle="toggleComputer"
+                :children-of="childrenOf"
+                @toggle="toggleNode"
                 @open="openNode"
               />
             </li>

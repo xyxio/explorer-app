@@ -587,14 +587,14 @@ const findFreeName = async (dir, name, existing) => {
     // ===== ㉖ 此电脑为树根 =====
     console.log('㉖ 此电脑为树根')
     check('有此电脑标记', appSrc.includes("const COMPUTER = '::computer'"))
-    check('有 computerNode', appSrc.includes('const computerNode ='))
-    check('树根渲染此电脑', appSrc.includes(':node="computerNode"'))
-    check('此电脑子项是盘符', appSrc.includes('const computerChildrenOf ='))
+    check('树不渲染此电脑节点', !appSrc.includes('const computerNode ='))
+    check('树顶层平铺盘符', /v-for="drive in drives"[\s\S]{0,200}<TreeNode/.test(appSrc))
+    check('不再需要 computerChildrenOf', !appSrc.includes('computerChildrenOf'))
     check('此电脑不进文件系统', appSrc.includes('if (isComputer(path)) {'))
     check('点此电脑列出盘符', /isComputer\(currentPath\.value\)[\s\S]{0,300}drives\.value\.map/.test(appSrc))
     check('地址栏显示此电脑', appSrc.includes("return [{ label: '此电脑', path: COMPUTER }]"))
     check('盘符根上一级是此电脑', /if \(isRoot\(\)\) \{[\s\S]{0,80}loadDir\(COMPUTER\)/.test(appSrc))
-    check('启动时展开此电脑', appSrc.includes('await toggleNode(COMPUTER)'))
+    check('启动不再展开虚拟根', !appSrc.includes('await toggleNode(COMPUTER)'))
     check('TreeNode 有此电脑图标', readFileSync('src/renderer/src/TreeNode.vue', 'utf8').includes('class="computer-icon"'))
     check('列表里盘符用硬盘图标', appSrc.includes('class="icon-drive"'))
 
@@ -646,7 +646,7 @@ const findFreeName = async (dir, name, existing) => {
     check('样式里没有 .drives', !/\.drives[\s,{]/.test(appSrc))
     // 但 drives 数据本身必须还在：树的最顶层和"全展开只展开当前盘"都要用
     check('drives 数据仍在（树要用）', appSrc.includes('drives.value = await window.api.listDrives()'))
-    check('树根渲染此电脑', appSrc.includes(':node="computerNode"'))
+    check('树顶层平铺盘符', /v-for="drive in drives"[\s\S]{0,200}<TreeNode/.test(appSrc))
     check('全展开仍用 drives 判断当前盘', appSrc.includes('drives.value.find'))
 
     // ===== ⑰ 树的收起/展开改成右键菜单 =====
@@ -682,7 +682,7 @@ const findFreeName = async (dir, name, existing) => {
     check('样式类 .tree.collapsed 已定义', /\.tree\.collapsed[\s,{]/.test(appSrc))
     check('样式类 .tree-head 已定义', /\.tree-head[\s,{]/.test(appSrc))
     // 收起时树的内容不能还渲染着（否则只是看不见但还在跑）
-    check('收起时不渲染树内容', /v-if="!sidebarCollapsed"[\s\S]{0,300}<TreeNode/.test(appSrc))
+    check('收起时不渲染树内容', /v-if="!sidebarCollapsed"[\s\S]{0,400}TreeNode/.test(appSrc))
 
     // ===== ㉓ 框选与多选 =====
     console.log('㉓ 框选与多选')
