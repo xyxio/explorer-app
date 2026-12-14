@@ -1852,11 +1852,15 @@ const revealPath = async path => {
         <div class="list-body" ref="listEl" @mousedown="onListMouseDown">
           <ul class="file-list" @contextmenu.self="onBlankContextMenu">
             <!-- 列头:名称 / 大小 / 修改时间。
-                 列头整行都是"空白",右键它等同于右键列表空白处 -->
+                 列头整行都是"空白",右键它等同于右键列表空白处。
+                 最后那个空 span 是拖拽手柄列的占位 ——
+                 行有 4 列,列头只有 3 个可见标题,不补占位的话
+                 "修改时间"会被挤到第 4 列的位置,和下面的时间对不齐 -->
             <li v-if="displayItems.length" class="col-head" @contextmenu.prevent="onBlankContextMenu">
               <span class="col-name">名称</span>
               <span class="col-size">大小</span>
               <span class="col-time">修改时间</span>
+              <span class="col-handle-gap" aria-hidden="true"></span>
             </li>
             <!-- data-path 给框选用:框选时遍历这些 li 量位置。
                  列表按 displayBlocks 渲染:散项各自一个 li,
@@ -1920,15 +1924,16 @@ const revealPath = async path => {
                       </svg>
                       <span v-else class="icon-emoji">{{ item.isDirectory ? '📁' : '📄' }}</span>
                       <span class="name-text">{{ item.name }}</span>
-                      <span
-                        class="drag-handle"
-                        title="拖动调整组内顺序"
-                        @mousedown.stop.prevent="onHandleDragStart($event, item)"
-                        @click.stop
-                      >⋮⋮</span>
                     </span>
                     <span class="col-size">{{ sizeLabel(item) }}</span>
                     <span class="col-time">{{ formatTime(item.mtime) }}</span>
+                    <!-- 拖拽手柄放在整行最右端(修改时间后面),不占名称列宽度 -->
+                    <span
+                      class="drag-handle"
+                      title="拖动调整组内顺序"
+                      @mousedown.stop.prevent="onHandleDragStart($event, item)"
+                      @click.stop
+                    >⋮⋮</span>
                   </div>
                 </div>
               </li>
@@ -1964,15 +1969,16 @@ const revealPath = async path => {
                   </svg>
                   <span v-else class="icon-emoji">{{ block.item.isDirectory ? '📁' : '📄' }}</span>
                   <span class="name-text">{{ block.item.name }}</span>
-                  <span
-                    class="drag-handle"
-                    title="拖动调整顺序"
-                    @mousedown.stop.prevent="onHandleDragStart($event, block.item)"
-                    @click.stop
-                  >⋮⋮</span>
                 </span>
                 <span class="col-size">{{ sizeLabel(block.item) }}</span>
                 <span class="col-time">{{ formatTime(block.item.mtime) }}</span>
+                <!-- 拖拽手柄放在整行最右端(修改时间后面),不占名称列宽度 -->
+                <span
+                  class="drag-handle"
+                  title="拖动调整顺序"
+                  @mousedown.stop.prevent="onHandleDragStart($event, block.item)"
+                  @click.stop
+                >⋮⋮</span>
               </li>
             </template>
           </ul>
@@ -2315,7 +2321,6 @@ button:disabled {
 .drag-handle {
   flex-shrink: 0;
   width: 14px;
-  margin-left: 4px;
   color: var(--text-dim);
   font-size: 11px;
   line-height: 1;
@@ -2327,8 +2332,8 @@ button:disabled {
   transition: opacity 0.1s ease;
 }
 /* 悬停到行上时手柄显现 */
-.file-list li:hover > .col-name > .drag-handle,
-.group-items .row:hover > .col-name > .drag-handle,
+.file-list li:hover > .drag-handle,
+.group-items .row:hover > .drag-handle,
 .group-head:hover > .drag-handle {
   opacity: 1;
 }
@@ -2757,12 +2762,16 @@ button:disabled {
   margin-bottom: 6px;
 }
 
-/* ===== 文件列表的三列布局 ===== */
+/* ===== 文件列表的四列布局 ===== */
 /* 用 grid 让名称/大小/时间对齐,而不是靠内容自己撑开。
-   名称列 1fr 自适应剩余宽度,大小和时间列固定像素。 */
+   名称列 1fr 自适应剩余宽度,大小和时间列固定像素。
+   第四列是拖拽手柄的预留位:固定 16px,永远存在 ——
+   手柄本身是 opacity 0/1 切换,如果列宽也跟着变,
+   鼠标进出每一行时名字和时间都会左右抖动。
+   列头(col-head)只有三个 span,它自然也占前三列,第四列空着。 */
 .file-list li {
   display: grid;
-  grid-template-columns: 1fr 90px 130px;
+  grid-template-columns: 1fr 90px 130px 16px;
   gap: 8px;
   align-items: center;
 }
@@ -2910,7 +2919,7 @@ ul {
 /* 组内每一行,排版对齐普通 li */
 .group-items .row {
   display: grid;
-  grid-template-columns: 1fr 90px 130px;
+  grid-template-columns: 1fr 90px 130px 16px;
   gap: 8px;
   align-items: center;
   padding: 4px 8px;
