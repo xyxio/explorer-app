@@ -390,10 +390,19 @@ ipcMain.handle('path-exists', async (e, targetPath) => {
 app.whenReady().then(createWindow)
 
 // ===== 自定义排序方案 =====
-// 排序数据存在项目目录的 orders/ 下,一个 json 一套方案。
+// 排序数据存在"exe 所在目录"的 orders/ 下,一个 json 一套方案。
 // 为什么不放浏览器的本地存储:那是跟窗口用户目录走的,清缓存/换机器/重装就没了。
-// 放项目目录里,备份项目就等于备份了排序,也能同时留多套。
-const ORDERS_DIR = join(app.getAppPath(), 'orders')
+// 放 exe 旁边,备份程序目录就等于备份了排序,也能同时留多套。
+//
+// 开发时(没打包)exe 是 node_modules\electron\dist\electron.exe,
+// 但 app.getAppPath() 指向项目根(有 package.json 的那层),正好是预期的位置。
+// 打包后 app.getAppPath() 会指向 asar 内部(只读),所以要先判断再取:
+//   - 打包后:process.execPath 是 xxx.exe,取它所在的目录
+//   - 开发时:app.getAppPath() 是项目根
+const isPackaged = app.isPackaged
+const ORDERS_DIR = isPackaged
+    ? join(dirname(process.execPath), 'orders')   // 打包后:exe 同目录
+    : join(app.getAppPath(), 'orders')            // 开发时:项目根
 // 文件名就是方案名。限定字符集,免得用户输入 / \\ : 之类把路径搞坏
 const SCHEME_RE = /^[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5 \-]{0,39}$/
 

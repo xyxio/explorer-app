@@ -6,17 +6,44 @@
     "scripts": {
         "dev": "electron-vite dev",
         "build": "electron-vite build",
-        "verify": "node verify.js"
+        "verify": "node verify.js",
+        "pack": "electron-vite build && electron-builder --dir",
+        "dist": "electron-vite build && electron-builder"
     },
     "author": "xyx15x",
     "license": "MIT",
     "devDependencies": {
         "@vitejs/plugin-vue": "^6.0.11",
         "electron": "^45.3.4",
+        "electron-builder": "^26.18.0",
         "electron-vite": "^6.0.0",
         "vite-plugin-vue-devtools": "^8.2.1"
     },
     "dependencies": {
         "vue": "^3.5.45"
+    },
+    "build": {
+        "appId": "com.xyx.explorer-app",
+        "productName": "资源管理器",
+        "directories": {
+            "output": "dist"
+        },
+        "files": [
+            "out/**/*",
+            "package.json"
+        ],
+        "win": {
+            "target": [
+                {
+                    "target": "portable",
+                    "arch": [
+                        "x64"
+                    ]
+                }
+            ]
+        },
+        "portable": {
+            "artifactName": "资源管理器-${version}.exe"
+        }
     }
 }
