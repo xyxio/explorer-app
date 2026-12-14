@@ -1157,7 +1157,7 @@ const onGroupContextMenu = (e, group) => {
         submitText: '应用修改',
         fields: [
           { key: 'name', label: '组名', value: group.name, placeholder: '给这个组起个名字' },
-          { key: 'color', label: '颜色', value: group.color, placeholder: '#4a9eff' }
+          { key: 'color', label: '颜色', kind: 'color', value: group.color, placeholder: '#4a9eff' }
         ],
         validate: (v) => {
           if (!(v.name || '').trim()) return '组名不能为空'

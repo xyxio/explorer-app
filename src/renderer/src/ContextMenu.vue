@@ -31,6 +31,11 @@ const visibleItems = computed(() => props.items)
 const formValues = ref({})
 const formHint = ref('')
 
+// 判断是不是合法的 16 进制颜色。只用来决定色块"显示颜色"还是"显示斜纹",
+// 真正的校验交给父组件定义的 form.validate
+const HEX_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
+const isHexColor = (v) => HEX_RE.test((v || '').trim())
+
 // 菜单刚打开的时间戳。
 // 真实右键的事件顺序是 mousedown → contextmenu → (mouseup 之后还可能再来一次 mousedown)。
 // 菜单是被 contextmenu 打开的,紧随其后的那次 mousedown 会把"刚打开的菜单"
@@ -152,8 +157,26 @@ onUnmounted(() => {
            改个组名这种小操作不值得开一个模态框。 -->
       <div v-else-if="item.form" class="form">
         <label v-for="f in item.form.fields" :key="f.key" class="field">
-          <span class="field-label" :style="f.color ? { color: f.color } : null">{{ f.label }}</span>
+          <span class="field-label">{{ f.label }}</span>
+          <!-- 颜色类字段:输入框左侧挂一个小色块,直接看出当前色值长什么样。
+               填的不是合法颜色时色块显示成透明的斜纹,一眼知道写错了。 -->
+          <span v-if="f.kind === 'color'" class="field-color-wrap">
+            <span
+              class="field-color-chip"
+              :class="{ invalid: !isHexColor(formValues[f.key]) }"
+              :style="isHexColor(formValues[f.key]) ? { background: formValues[f.key] } : null"
+              aria-hidden="true"
+            ></span>
+            <input
+              v-model="formValues[f.key]"
+              class="field-input field-input-color"
+              :placeholder="f.placeholder || ''"
+              @keydown.enter.prevent="onFormSubmit(item)"
+              @keydown.stop
+            />
+          </span>
           <input
+            v-else
             v-model="formValues[f.key]"
             class="field-input"
             :placeholder="f.placeholder || ''"
@@ -267,6 +290,32 @@ onUnmounted(() => {
 .field-input:focus {
   border-color: var(--accent);
 }
+/* 颜色字段:色块 + 输入框并排。色块盖在输入框左端内侧,
+   输入框左边留出空间给色块,免得文字被压住 */
+.field-color-wrap {
+  position: relative;
+  display: block;
+}
+.field-color-chip {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  pointer-events: none; /* 点色块等于点输入框,不要让色块挡住点击 */
+  /* 默认兜底:颜色写错时显示成斜纹,一眼看出"这里有问题" */
+  background: repeating-linear-gradient(
+    45deg,
+    var(--bg) 0 3px,
+    var(--text-dim) 3px 6px
+  );
+}
+.field-input-color {
+  padding-left: 26px;
+}
 .form-hint {
   color: var(--err-text);
   font-size: 11px;
@@ -283,9 +332,8 @@ onUnmounted(() => {
   font-weight: 600;
   cursor: pointer;
 }
-.form-submit:hover {
-  filter: brightness(1.1);
-}
+/* 悬停不变色:按钮本来就是强调色实心,再提亮会显得发白、发飘。
+   保持原样反而更稳 —— 点击的反馈由原生 :active 的按压感提供。 */
 .sep {
   height: 1px;
   margin: 4px 6px;

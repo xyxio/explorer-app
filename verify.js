@@ -573,7 +573,14 @@ const findFreeName = async (dir, name, existing) => {
     // 组名和颜色都用输入框改
     check('不再用弹窗改', !appSrc.includes('const askGroupName =') && !appSrc.includes('const askGroupColor ='))
     check('颜色用 16 进制', appSrc.includes('const HEX_RE ='))
-    check('颜色默认填当前值', appSrc.includes("key: 'color', label: '颜色', value: group.color"))
+    check('颜色默认填当前值', appSrc.includes("key: 'color', label: '颜色', kind: 'color', value: group.color"))
+    // 颜色输入框里有色块示意
+    check('颜色字段有色块', menuSrc.includes('class="field-color-chip"'))
+    check('色块随输入变色', /:style="isHexColor\(formValues\[f\.key\]\) \? \{ background/.test(menuSrc))
+    check('非法色值显示斜纹', menuSrc.includes('repeating-linear-gradient'))
+    // 提交按钮悬停不变色
+    check('提交按钮无悬停变色', !menuSrc.includes('.form-submit:hover'))
+
     // 校验不通过不关框
     check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))
     check('校验提示显示在框内', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('class="hint"'))
