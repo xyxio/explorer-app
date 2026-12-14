@@ -332,8 +332,17 @@ onUnmounted(() => {
   font-weight: 600;
   cursor: pointer;
 }
-/* 悬停不变色:按钮本来就是强调色实心,再提亮会显得发白、发飘。
-   保持原样反而更稳 —— 点击的反馈由原生 :active 的按压感提供。 */
+/* 悬停保持原样。
+   注意必须显式写出来,不能"什么都不写就指望它是蓝的":
+   App.vue 里有一条全局的 `button:hover:not(:disabled) { background: var(--bg-hover) }`,
+   它的优先级(0,2,1)比 .form-submit[data-v-xxx](0,2,0) 高一级,
+   鼠标一放上去蓝色就会被覆盖成灰。
+   这里用同等的优先级把颜色钉死。 */
+.form-submit:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
 .sep {
   height: 1px;
   margin: 4px 6px;
