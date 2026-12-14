@@ -374,20 +374,49 @@ const ungroup = (group) => {
   setGroups(currentGroups.value.filter(g => g.id !== group.id))
 }
 
-// 给组改名
-const renameGroup = (group) => {
-  askInput('新的组名', group.name, (val) => {
+// 给组改名:弹输入框,默认填当前组名,改完立即生效
+const askGroupName = (group) => {
+  if (!group) return
+  askInput('改这个组的名字', group.name, (val) => {
     const n = (val || '').trim()
     if (!n) return
     setGroups(currentGroups.value.map(g => (g.id === group.id ? { ...g, name: n } : g)))
   })
 }
 
-// 给组换颜色。点一下就换到下一个,不用选色器 —— 颜色只是视觉区分,不值得为它开弹框
-const cycleGroupColor = (group) => {
-  const i = GROUP_COLORS.indexOf(group.color)
-  const next = GROUP_COLORS[(i + 1) % GROUP_COLORS.length]
-  setGroups(currentGroups.value.map(g => (g.id === group.id ? { ...g, color: next } : g)))
+// 16 进制颜色校验。接受 #rgb / #rrggbb,大小写都行
+const HEX_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
+
+// 给组改颜色:弹输入框,默认填当前颜色的 16 进制,改数值就换色。
+// 不合法的值由 validate 挡在框里 —— 关掉重开太烦
+const askGroupColor = (group) => {
+  if (!group) return
+  askInput(
+    '改这个组的颜色',
+    group.color,
+    (val) => {
+      const c = (val || '').trim()
+      setGroups(currentGroups.value.map(g => (g.id === group.id ? { ...g, color: c.toLowerCase() } : g)))
+    },
+    '输入 16 进制颜色值,例如 #4a9eff 或 #4af',
+    (val) => {
+      const c = (val || '').trim()
+      if (!c) return '颜色不能为空'
+      if (!HEX_RE.test(c)) return `"${c}" 不是合法的颜色值,要写成 #4a9eff 或 #4af`
+      return null // 通过
+    }
+  )
+}
+
+// 组能不能整体上移/下移:组占的区间外面还有项就还能动
+const canMoveGroup = (group, dir) => {
+  const order = currentOrder.value
+  const idxs = group.items.map(n => order.indexOf(n)).filter(i => i >= 0)
+  if (idxs.length === 0) return false
+  const lo = Math.min(...idxs)
+  const hi = Math.max(...idxs)
+  // 组在顺序里不连续时(有散项夹在中间),先按"还有项"处理,让 moveGroup 自己聚拢
+  return dir < 0 ? lo > 0 : hi < order.length - 1
 }
 
 // 把一个组整体上移/下移一格 —— 组的"排序位置"就是这么调的。
@@ -916,36 +945,26 @@ const onItemContextMenu = (e, item) => {
   menuPos.value = { x: e.clientX, y: e.clientY }
 
   const picked = selectedItems.value
-  // 选中的这些项是不是已经全在同一个组里 —— 是的话给"改名/换色/解散"
-  const groupsOfPicked = picked.map(x => groupOf(x)).filter(Boolean)
-  const sameGroup =
-    groupsOfPicked.length === picked.length && new Set(groupsOfPicked.map(g => g.id)).size === 1
-      ? groupsOfPicked[0]
-      : null
 
   // 选中多个时走批量菜单。单文件才有的动作(打开/重命名/上移下移)对多选没意义
   if (picked.length > 1) {
     const n = picked.length
     menuItems.value = [
-      // 分组:框选/多选的主要用途之一,放最上面
-      sameGroup
-        ? { key: 'group-menu', label: `组「${sameGroup.name}」…` }
-        : { key: 'make-group', label: `把选中的 ${n} 项归为一组…` },
+      // 分组:框选/多选的主要用途之一,放最上面。
+      // 已在一组里的多选也允许"再归一组",相当于把这几项拆出去 —— 比不给入口好
+      { key: 'make-group', label: `把选中的 ${n} 项归为一组…` },
       { separator: true },
       { key: 'copy-many', label: `复制这 ${n} 项` },
       { key: 'cut-many', label: `剪切这 ${n} 项` },
       { separator: true },
       { key: 'trash-many', label: `删除这 ${n} 项(到回收站)`, danger: true }
     ]
-    // 记一下当前操作的是哪个组,菜单项被点时靠它找
-    groupTarget.value = sameGroup
+    groupTarget.value = null
     menuShow.value = true
     return
   }
 
-  // 单选:如果是组成员,也给组相关操作
-  const g = groupOf(item)
-  const idx = displayItems.value.findIndex(x => x.fullPath === item.fullPath)
+  // 单选:只有文件操作。组操作统一从组头横幅的右键进,这里不再混
   const isCustom = sortMode.value === 'custom'
   const base = [
     { key: 'open', label: item.isDirectory ? '打开' : '用默认程序打开' },
@@ -960,14 +979,7 @@ const onItemContextMenu = (e, item) => {
     { separator: true },
     { key: 'trash', label: '删除(到回收站)', danger: true }
   ]
-  if (g) {
-    // 组成员额外给一组操作,放在最前面显眼处
-    base.unshift(
-      { key: 'group-menu', label: `组「${g.name}」…` },
-      { separator: true }
-    )
-  }
-  groupTarget.value = g || null
+  groupTarget.value = null
   menuItems.value = base
   menuShow.value = true
 }
@@ -1039,11 +1051,9 @@ const onMenuSelect = (key) => {
           selectedPaths.value = new Set(paths)
         }
       })
-    // 组菜单:点进来后再给一层选择,免得主菜单太长
-    case 'group-menu':
-      return openGroupSubMenu()
-    case 'group-rename': return renameGroup(groupTarget.value)
-    case 'group-color': return cycleGroupColor(groupTarget.value)
+    // 组操作:菜单项来自组头横幅的右键
+    case 'group-rename': return askGroupName(groupTarget.value)
+    case 'group-color': return askGroupColor(groupTarget.value)
     case 'group-up': return moveGroup(groupTarget.value, -1)
     case 'group-down': return moveGroup(groupTarget.value, 1)
     case 'group-ungroup': return ungroup(groupTarget.value)
@@ -1053,23 +1063,21 @@ const onMenuSelect = (key) => {
   }
 }
 
-// 点"组「xxx」…"后换一份菜单内容(改名 / 换色 / 整组上移下移 / 解散)。
-// 这里不是"弹出第二层浮层",而是把当前这份菜单的条目换掉 ——
-// 少一层浮层,位置也不用重算。
-//
-// 关键:必须等下一帧再打开。onMenuSelect 开头已经把 menuShow 置 false 了,
-// 同一个 tick 里再置 true,Vue 会当作"没变过",菜单不会重新渲染,
-// 表现为点了没反应(踩过这个坑)。
-const openGroupSubMenu = async () => {
-  const g = groupTarget.value
-  if (!g) return
-  await nextTick() // 先让"关闭"生效
+// 右键组头横幅：这个组的操作。
+// 组的入口只在横幅上 —— 组内项目右键只做文件操作,
+// 同一个菜单里混着"这一项的"和"这个组的"两套语义很容易点错。
+const onGroupContextMenu = (e, group) => {
+  e.preventDefault()
+  e.stopPropagation()
+  groupTarget.value = group
+  menuTarget.value = null
+  menuPos.value = { x: e.clientX, y: e.clientY }
   menuItems.value = [
-    { key: 'group-rename', label: '改组名…' },
-    { key: 'group-color', label: '换个颜色' },
+    { key: 'group-rename', label: `改组名（${group.name}）…` },
+    { key: 'group-color', label: `改颜色（${group.color}）…` },
     { separator: true },
-    { key: 'group-up', label: '整组上移' },
-    { key: 'group-down', label: '整组下移' },
+    { key: 'group-up', label: '整组上移', disabled: !canMoveGroup(group, -1) },
+    { key: 'group-down', label: '整组下移', disabled: !canMoveGroup(group, 1) },
     { separator: true },
     { key: 'group-ungroup', label: '解散这个组', danger: true }
   ]
@@ -1096,6 +1104,7 @@ const modal = ref({
   defaultValue: null,
   confirmText: '确定',
   danger: false,
+  validate: null, // 确认前的校验,返回提示字符串表示不通过
   // 回调:输入框返回用户填的值,确认框返回 true
   onConfirm: null
 })
@@ -1111,7 +1120,7 @@ const modalConfirm = (value) => {
 }
 
 // 通用输入框(新建方案这种临时需求用)
-const askInput = (title, defaultValue, onConfirm, message) => {
+const askInput = (title, defaultValue, onConfirm, message, validate) => {
   modal.value = {
     show: true,
     kind: 'input',
@@ -1120,6 +1129,7 @@ const askInput = (title, defaultValue, onConfirm, message) => {
     defaultValue,
     confirmText: '确定',
     danger: false,
+    validate: validate || null,
     onConfirm
   }
 }
@@ -1499,9 +1509,11 @@ const revealPath = async path => {
                  列表按 displayBlocks 渲染:散项各自一个 li,
                  同组的连续项包进一个 .group-box,框上带组名和颜色 -->
             <template v-for="(block, bi) in displayBlocks" :key="bi">
-              <!-- 组:外层一圈彩色边框,顶部一条带组名的小标签 -->
+              <!-- 组:外层一圈彩色边框,顶部一条带组名的小标签。
+                   组操作全部从这条横幅的右键进 —— 组内项目右键只做文件操作,
+                   免得同一个菜单里混着"这一项的"和"这个组的"两套语义 -->
               <li v-if="block.type === 'group'" class="group-box" :style="{ borderColor: block.group.color }">
-                <div class="group-head">
+                <div class="group-head" @contextmenu.prevent="onGroupContextMenu($event, block.group)">
                   <span class="group-name" :style="{ color: block.group.color }">
                     {{ block.group.name }}
                   </span>
@@ -1606,6 +1618,7 @@ const revealPath = async path => {
       :default-value="modal.defaultValue"
       :confirm-text="modal.confirmText"
       :danger="modal.danger"
+      :validate="modal.validate"
       @confirm="modalConfirm"
       @cancel="closeModal"
     >

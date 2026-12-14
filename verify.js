@@ -514,8 +514,8 @@ const findFreeName = async (dir, name, existing) => {
     check('读方案带出分组', mainSrc.includes('data.orders, groups'))
     check('有建组函数', appSrc.includes('const makeGroup ='))
     check('有解散组', appSrc.includes('const ungroup ='))
-    check('有改组名', appSrc.includes('const renameGroup ='))
-    check('有换颜色', appSrc.includes('const cycleGroupColor ='))
+    check('有改组名', appSrc.includes('const askGroupName ='))
+    check('有改颜色', appSrc.includes('const askGroupColor ='))
     check('有整组上移下移', appSrc.includes('const moveGroup ='))
     // 同组的项在顺序数组里必须连续，否则"共享一个排序位置"就无从谈起
     check('建组时把成员排到一起', /const rest = order\.filter\(x => !names\.includes\(x\)\)/.test(appSrc))
@@ -535,8 +535,21 @@ const findFreeName = async (dir, name, existing) => {
     check('组框覆盖 grid 布局', /li\.group-box[\s\S]{0,400}display: block/.test(appSrc))
     // 右键菜单入口
     check('多选有归组菜单项', appSrc.includes("key: 'make-group'"))
-    check('组成员有组菜单', appSrc.includes("key: 'group-menu'"))
+    check('组头横幅可右键', appSrc.includes('@contextmenu.prevent="onGroupContextMenu'))
     check('组菜单有各项处理', appSrc.includes("case 'group-rename'") && appSrc.includes("case 'group-ungroup'"))
+    // 组操作只从组头横幅进，项目菜单里不再混
+    check('有组头右键处理', appSrc.includes('const onGroupContextMenu ='))
+    check('项目菜单没有组入口', !appSrc.includes("key: 'group-menu'"))
+    // 组名和颜色都用输入框改
+    check('有改组名输入框', appSrc.includes('const askGroupName ='))
+    check('颜色用 16 进制', appSrc.includes('const HEX_RE ='))
+    check('颜色默认填当前值', appSrc.includes("'改这个组的颜色',"))
+    // 校验不通过不关框
+    check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))
+    check('校验提示显示在框内', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('class="hint"'))
+    // 整组上下移在边界处置灰
+    check('整组移动有边界判断', appSrc.includes('const canMoveGroup ='))
+
     // 组成员的上移下移不能越出组边界 —— 越出去就悄悄脱组了
     check('组成员不能移出组', /const g = groupOf\(item\)\s*\n\s*if \(g\) \{/.test(appSrc))
     check('组边界处置灰', appSrc.includes('const canMove = (item, dir)'))
@@ -544,7 +557,7 @@ const findFreeName = async (dir, name, existing) => {
     check('显示时把组聚拢', appSrc.includes('const pullGroupsTogether ='))
     check('displayItems 调用聚拢', appSrc.includes('return pullGroupsTogether(sorted)'))
     // 二级菜单要在下一个 tick 打开，否则和"关闭"在同一帧被合并掉、点了没反应
-    check('二级菜单等下一帧', appSrc.includes('await nextTick() // 先让"关闭"生效'))
+    check('不再有二级菜单', !appSrc.includes('openGroupSubMenu'))
 
 
     // ===== ㉖ 此电脑为树根 =====

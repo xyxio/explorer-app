@@ -19,7 +19,11 @@ const props = defineProps({
   // 危险操作(删除)时确认按钮变红
   danger: { type: Boolean, default: false },
   // 确认按钮是否禁用(比如输入为空时)
-  confirmDisabled: { type: Boolean, default: false }
+  confirmDisabled: { type: Boolean, default: false },
+  // 确认前的校验:返回非空字符串表示"不通过",字符串内容就是给人看的提示。
+  // 传了它的话,校验不通过时弹框不关、提示显示在输入框下方 ——
+  // 比"关掉框再让人重开一次"友好得多。
+  validate: { type: Function, default: null }
 })
 
 const emit = defineEmits(['confirm', 'cancel'])
@@ -27,6 +31,8 @@ const emit = defineEmits(['confirm', 'cancel'])
 // 输入框里的值
 const value = ref('')
 const inputEl = ref(null)
+// 校验不通过时的提示
+const hint = ref('')
 
 // 每次打开时重置输入值并聚焦
 watch(
@@ -34,6 +40,7 @@ watch(
   async (v) => {
     if (v) {
       value.value = props.defaultValue ?? ''
+      hint.value = ''
       await nextTick()
       if (inputEl.value) {
         inputEl.value.focus()
@@ -47,6 +54,14 @@ watch(
 // 确认:有输入框就把值带出去,没有就带 undefined
 const onConfirm = () => {
   if (props.confirmDisabled) return
+  // 先过校验。不通过就停在框里,提示写在输入框下面
+  if (props.validate) {
+    const msg = props.validate(value.value)
+    if (msg) {
+      hint.value = msg
+      return
+    }
+  }
   emit('confirm', props.defaultValue === null ? undefined : value.value)
 }
 
@@ -87,7 +102,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         v-model="value"
         class="input"
         type="text"
+        @keydown.enter.prevent="onConfirm"
       />
+      <!-- 校验不通过的提示。红色小字,在输入框下面,不影响布局跳动太多 -->
+      <div v-if="hint" class="hint">{{ hint }}</div>
 
       <!-- confirmText 为空时只显示取消(冲突对话框自己带了按钮) -->
       <div v-if="confirmText" class="buttons">
@@ -150,6 +168,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 .input:focus {
   border-color: var(--bg-selected);
+}
+/* 校验提示:红色小字,紧跟在输入框下面 */
+.hint {
+  margin: -8px 0 12px;
+  color: var(--err-text);
+  font-size: 12px;
+  line-height: 1.4;
 }
 .buttons {
   display: flex;
