@@ -1,12 +1,15 @@
 <script setup>
-import { ref, computed, onMounted, nextTick } from 'vue' // ref盒子使Vue可以自动追踪变化
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue' // ref盒子使Vue可以自动追踪变化
 import TreeNode from './TreeNode.vue' // 目录树节点组件
 import Modal from './Modal.vue' // 通用模态框(替代原生 prompt/confirm,深色下不割裂)
 import ContextMenu from './ContextMenu.vue' // 右键菜单
 
 const items = ref([]) // 文件列表数组(readDir会读取文件夹下所有文件,用.name得到名字后V-for构造列表)
 const currentPath = ref('D:\\DSH') // 当前路径
-const selectedPath = ref('') // 用于表示选中态
+// 选中的项。用 Set 而不是数组:框选时每一帧都要判断"这一项选没选中",
+// Set 的 has 是 O(1),数组的 includes 是 O(n),几十项框选会明显卡顿。
+// 用 fullPath 而不是 name 做键,重名文件也不会串。
+const selectedPaths = ref(new Set())
 const isRoot = () => currentPath.value.endsWith(':\\')
 
 // ===== 错误与加载状态 =====
@@ -180,10 +183,141 @@ const openItem = async item => {
   }
 }
 
-// 保留选中态
-const selectItem = item => {
-  selectedPath.value = item.fullPath
+// ===== 选中相关 =====
+// 上一次点中的项,Shift 连选要靠它确定区间起点
+const lastClickedPath = ref('')
+
+// 清空选中
+const clearSelection = () => {
+  selectedPaths.value = new Set()
+  lastClickedPath.value = ''
 }
+
+// 点中某一项。Ctrl 加选/减选,Shift 连选,都不按就是单选。
+// 和 Windows 资源管理器一致的行为。
+const selectItem = (item, e) => {
+  const path = item.fullPath
+  const list = displayItems.value
+  const next = new Set(selectedPaths.value)
+
+  if (e && e.shiftKey && lastClickedPath.value) {
+    // 连选:从上次点的那项到这次点的这项,整段都选上
+    const from = list.findIndex(x => x.fullPath === lastClickedPath.value)
+    const to = list.findIndex(x => x.fullPath === path)
+    if (from >= 0 && to >= 0) {
+      const [a, b] = from <= to ? [from, to] : [to, from]
+      for (let i = a; i <= b; i++) next.add(list[i].fullPath)
+      selectedPaths.value = next
+      return
+    }
+    // 上次点的那项已经不在列表里了(比如刚删掉),退化成单选
+  }
+
+  if (e && (e.ctrlKey || e.metaKey)) {
+    // Ctrl:选中的取消,没选中的加上
+    if (next.has(path)) next.delete(path)
+    else next.add(path)
+    selectedPaths.value = next
+    lastClickedPath.value = path
+    return
+  }
+
+  // 普通单击:只选这一个
+  selectedPaths.value = new Set([path])
+  lastClickedPath.value = path
+}
+
+// 当前选中的项对象数组。右键菜单、批量操作都从这里取
+const selectedItems = computed(() =>
+  displayItems.value.filter(x => selectedPaths.value.has(x.fullPath))
+)
+
+// ===== 框选 =====
+// 在列表空白处按下左键拖拽,画一个矩形,和矩形相交的项就选中。
+// 和资源管理器一样:按住 Ctrl 起框是"追加",不按 Ctrl 是"重新框"。
+const listEl = ref(null) // 整个列表容器,用来量每一项的位置
+const marquee = ref(null) // { x1, y1, x2, y2 } 当前框的坐标,单位是视口坐标;null 表示没在框
+const marqueeBase = ref(new Set()) // 起框时已经选中的项(Ctrl 追加模式要保留它们)
+
+// 框选时每一项的位置是相对视口的,框的坐标也是视口的,直接比就行。
+// 用 getBoundingClientRect 而不是 offsetTop:列表可能滚动,offsetTop 是相对父元素的,
+// 滚动后还要自己加 scrollTop,容易算错。
+const rectsIntersect = (a, b) => !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom)
+
+const applyMarquee = () => {
+  const m = marquee.value
+  if (!m || !listEl.value) return
+  const box = {
+    left: Math.min(m.x1, m.x2),
+    right: Math.max(m.x1, m.x2),
+    top: Math.min(m.y1, m.y2),
+    bottom: Math.max(m.y1, m.y2)
+  }
+  // 框太小就当没框,避免点一下空白就把全部项选上
+  if (box.right - box.left < 3 && box.bottom - box.top < 3) return
+
+  const next = new Set(marqueeBase.value)
+  const rows = listEl.value.querySelectorAll('.file-list li[data-path]')
+  for (const li of rows) {
+    if (rectsIntersect(li.getBoundingClientRect(), box)) next.add(li.dataset.path)
+  }
+  selectedPaths.value = next
+}
+
+// 在空白处按下左键:开始框选。
+// 只有 target 就是容器本身(空白)才起框 —— 在文件上按下是"拖文件",不是框选。
+const onListMouseDown = e => {
+  if (e.button !== 0) return
+  const t = e.target
+  // 点在列表项、列头、滚动条上都不起框
+  if (t !== listEl.value && !t.classList?.contains('blank-filler') && !t.classList?.contains('file-list')) return
+  // 空白填充区不在 .file-list 里面,但同属列表容器,也算空白
+  marqueeBase.value = e.ctrlKey || e.metaKey ? new Set(selectedPaths.value) : new Set()
+  marquee.value = { x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY }
+  if (!e.ctrlKey && !e.metaKey) clearSelection()
+}
+
+// 拖动中:更新框,顺便重算选中。
+// 挂在 window 上而不是容器上 —— 鼠标拖出窗口边界时事件仍然要收到,
+// 否则框会卡在边界上不动。
+const onWindowMouseMove = e => {
+  if (!marquee.value) return
+  marquee.value = { ...marquee.value, x2: e.clientX, y2: e.clientY }
+  applyMarquee()
+}
+
+const onWindowMouseUp = () => {
+  if (!marquee.value) return
+  // 框太小(基本等于单击空白)就只清选中,不留框
+  const m = marquee.value
+  marquee.value = null
+  marqueeBase.value = new Set()
+  if (Math.abs(m.x2 - m.x1) < 3 && Math.abs(m.y2 - m.y1) < 3) {
+    clearSelection()
+  }
+}
+
+onMounted(() => {
+  // 用捕获阶段,避免被其他元素的 stopPropagation 挡住
+  window.addEventListener('mousemove', onWindowMouseMove, true)
+  window.addEventListener('mouseup', onWindowMouseUp, true)
+})
+onUnmounted(() => {
+  window.removeEventListener('mousemove', onWindowMouseMove, true)
+  window.removeEventListener('mouseup', onWindowMouseUp, true)
+})
+
+// 框选矩形的样式(位置和大小),直接绑到 style 上
+const marqueeStyle = computed(() => {
+  const m = marquee.value
+  if (!m) return null
+  return {
+    left: Math.min(m.x1, m.x2) + 'px',
+    top: Math.min(m.y1, m.y2) + 'px',
+    width: Math.abs(m.x2 - m.x1) + 'px',
+    height: Math.abs(m.y2 - m.y1) + 'px'
+  }
+})
 
 // ===== 显示格式化 =====
 // 字节数转成人看的单位:1536 => '1.5 KB'
@@ -398,9 +532,30 @@ const menuItems = ref([])
 const onItemContextMenu = (e, item) => {
   e.preventDefault()
   e.stopPropagation()
-  selectItem(item) // 右键同时选中,符合 Windows 习惯
+  // 右键的这项如果已经在选中集合里,就保留整个选区(准备批量操作);
+  // 否则说明右键的是个"圈外"项,改成只选它一个。和资源管理器一致。
+  if (!selectedPaths.value.has(item.fullPath)) {
+    selectedPaths.value = new Set([item.fullPath])
+    lastClickedPath.value = item.fullPath
+  }
   menuTarget.value = item
   menuPos.value = { x: e.clientX, y: e.clientY }
+
+  const picked = selectedItems.value
+  // 选中多个时只给批量操作。单文件才有的动作(打开/重命名/上移下移)对多选没意义,
+  // 留着反而会让人误点
+  if (picked.length > 1) {
+    const n = picked.length
+    menuItems.value = [
+      { key: 'copy-many', label: `复制这 ${n} 项` },
+      { key: 'cut-many', label: `剪切这 ${n} 项` },
+      { separator: true },
+      { key: 'trash-many', label: `删除这 ${n} 项(到回收站)`, danger: true }
+    ]
+    menuShow.value = true
+    return
+  }
+
   // 自定义排序下才给"上移/下移":名称排序的顺序是算出来的,挪了也不会生效
   const idx = displayItems.value.findIndex(x => x.fullPath === item.fullPath)
   const isCustom = sortMode.value === 'custom'
@@ -460,6 +615,14 @@ const onMenuSelect = (key) => {
     case 'copy': return setClipboard([item.fullPath], 'copy')
     case 'cut': return setClipboard([item.fullPath], 'move')
     case 'trash': return askTrash([item.fullPath], item.name)
+    // 批量操作:作用范围是当前选中的全部项
+    case 'copy-many': return setClipboard(selectedItems.value.map(x => x.fullPath), 'copy')
+    case 'cut-many': return setClipboard(selectedItems.value.map(x => x.fullPath), 'move')
+    case 'trash-many':
+      return askTrash(
+        selectedItems.value.map(x => x.fullPath),
+        `选中的 ${selectedItems.value.length} 项`
+      )
     case 'new-folder': return askCreate('folder')
     case 'new-file': return askCreate('file')
     case 'paste': return doPaste()
@@ -811,39 +974,45 @@ const revealPath = async path => {
         </div>
 
         <p v-if="!isLoading && displayItems.length === 0">当前文件夹是空的</p>
-        <!-- 空白处右键 => 针对当前目录的操作;点空白 => 清空选中。
-             列头那一行也能右键 —— 列表填满时下面没有空白可点,
-             列头是永远存在、位置固定的空白区,挂上右键才不至于"想调排序却没地方点" -->
-        <ul class="file-list" @click.self="selectedPath = ''" @contextmenu.self="onBlankContextMenu">
-          <!-- 列头:名称 / 大小 / 修改时间。
-               列头整行都是"空白",右键它等同于右键列表空白处 -->
-          <li v-if="displayItems.length" class="col-head" @contextmenu.prevent="onBlankContextMenu">
-            <span class="col-name">名称</span>
-            <span class="col-size">大小</span>
-            <span class="col-time">修改时间</span>
-          </li>
-          <!-- 当selectedPath改变时,让li和自己对比,发现被选中的就是自己,得到类名 -->
-          <li
-            v-for="item in displayItems"
-            :key="item.fullPath"
-            :class="{ selected: selectedPath === item.fullPath }"
-            @click="selectItem(item)"
-            @dblclick="openItem(item)"
-            @contextmenu="onItemContextMenu($event, item)"
-          >
-            <span class="col-name">
-              <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
-              <span v-else class="icon-emoji">{{ item.isDirectory ? '📁' : '📄' }}</span>
-              <span class="name-text">{{ item.name }}</span>
-            </span>
-            <span class="col-size">{{ sizeLabel(item) }}</span>
-            <span class="col-time">{{ formatTime(item.mtime) }}</span>
-          </li>
-        </ul>
-        <!-- 列表区域大片空白也要能右键,所以给 ul 加一个撑满高度的容器 -->
-        <div class="blank-filler" @contextmenu.prevent="onBlankContextMenu"></div>
+        <!-- 列表容器:框选要在这一层起(mousedown),因为它包住了 ul 和下方的空白区。
+             空白处右键 => 针对当前目录的操作;点空白 => 清空选中。
+             列头那一行也能右键 —— 列表填满时下面没有空白可点。 -->
+        <div class="list-body" ref="listEl" @mousedown="onListMouseDown">
+          <ul class="file-list" @contextmenu.self="onBlankContextMenu">
+            <!-- 列头:名称 / 大小 / 修改时间。
+                 列头整行都是"空白",右键它等同于右键列表空白处 -->
+            <li v-if="displayItems.length" class="col-head" @contextmenu.prevent="onBlankContextMenu">
+              <span class="col-name">名称</span>
+              <span class="col-size">大小</span>
+              <span class="col-time">修改时间</span>
+            </li>
+            <!-- data-path 给框选用:框选时遍历这些 li 量位置 -->
+            <li
+              v-for="item in displayItems"
+              :key="item.fullPath"
+              :data-path="item.fullPath"
+              :class="{ selected: selectedPaths.has(item.fullPath) }"
+              @click="selectItem(item, $event)"
+              @dblclick="openItem(item)"
+              @contextmenu="onItemContextMenu($event, item)"
+            >
+              <span class="col-name">
+                <img v-if="item.icon" :src="item.icon" width="16" height="16" class="icon" />
+                <span v-else class="icon-emoji">{{ item.isDirectory ? '📁' : '📄' }}</span>
+                <span class="name-text">{{ item.name }}</span>
+              </span>
+              <span class="col-size">{{ sizeLabel(item) }}</span>
+              <span class="col-time">{{ formatTime(item.mtime) }}</span>
+            </li>
+          </ul>
+          <!-- 列表区域大片空白也要能右键,所以给 ul 加一个撑满高度的容器 -->
+          <div class="blank-filler" @contextmenu.prevent="onBlankContextMenu"></div>
+        </div>
       </div>
     </div>
+
+    <!-- 框选矩形。fixed 定位 + 不挡鼠标,拖到哪画到哪 -->
+    <div v-if="marqueeStyle" class="marquee" :style="marqueeStyle"></div>
 
     <!-- 右键菜单:fixed 定位,不会被 overflow 裁掉 -->
     <ContextMenu
@@ -1063,6 +1232,25 @@ button:disabled {
   color: var(--accent-text);
   font-weight: 600;
   cursor: default;
+}
+/* 列表容器:包住 ul 和下方空白区,框选在这一层起。
+   position: relative 只是给框选矩形做参照,矩形本身是 fixed 的 */
+.list-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 框选矩形。fixed 定位跟着鼠标走;
+   pointer-events: none 必须加 —— 否则框自己会挡住 mousemove,
+   鼠标一进入矩形区域就收不到事件,框立刻卡住不动 */
+.marquee {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-radius: 1px;
 }
 /* 列表下方的空白填充区,让整个列表区域都能右键。
    flex-shrink: 0 很关键:列表很长时 flex 容器会优先压缩这块空白,

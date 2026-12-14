@@ -559,6 +559,37 @@ const findFreeName = async (dir, name, existing) => {
     // 收起时树的内容不能还渲染着（否则只是看不见但还在跑）
     check('收起时不渲染树内容', /v-if="!sidebarCollapsed"[\s\S]{0,300}<TreeNode/.test(appSrc))
 
+    // ===== ㉓ 框选与多选 =====
+    console.log('㉓ 框选与多选')
+    // 选中用 Set 存，框选时每帧判断选中状态不能是 O(n)
+    check('选中用 Set 存储', appSrc.includes('selectedPaths = ref(new Set())'))
+    check('选中判断用 has', appSrc.includes('selectedPaths.has(item.fullPath)'))
+    // 单击多选
+    check('支持 Ctrl 加选', appSrc.includes('e.ctrlKey || e.metaKey'))
+    check('支持 Shift 连选', appSrc.includes('e.shiftKey'))
+    check('记住上次点击项', appSrc.includes('lastClickedPath'))
+    // 框选
+    check('列表容器有 mousedown', /class="list-body"[\s\S]{0,80}@mousedown="onListMouseDown"/.test(appSrc))
+    check('有框选矩形状态', appSrc.includes('const marquee = ref(null)'))
+    check('拖动监听挂在 window 上', /window\.addEventListener\('mousemove', onWindowMouseMove/.test(appSrc))
+    check('抬起监听挂在 window 上', /window\.addEventListener\('mouseup', onWindowMouseUp/.test(appSrc))
+    check('卸载时移除监听', appSrc.includes("window.removeEventListener('mousemove', onWindowMouseMove"))
+    // 只有空白处能起框，在文件上拖是拖文件
+    check('只在空白处起框', appSrc.includes("t.classList?.contains('blank-filler')"))
+    check('li 带 data-path', appSrc.includes(':data-path="item.fullPath"'))
+    // 框选矩形
+    check('有框选矩形元素', appSrc.includes('class="marquee"'))
+    check('矩形样式已定义', /\.marquee[\s,{]/.test(appSrc))
+    // pointer-events: none 不加会导致鼠标进框就收不到事件、框卡住
+    check('矩形不挡鼠标', /\.marquee\s*\{[\s\S]{0,200}pointer-events:\s*none/.test(appSrc))
+    // 批量菜单
+    check('有批量复制', appSrc.includes("case 'copy-many'"))
+    check('有批量剪切', appSrc.includes("case 'cut-many'"))
+    check('有批量删除', appSrc.includes("case 'trash-many'"))
+    check('多选时出批量菜单', appSrc.includes('if (picked.length > 1)'))
+    // 右键已在选区内的项要保留整个选区，不能缩成一个
+    check('右键保留已有选区', appSrc.includes('if (!selectedPaths.value.has(item.fullPath))'))
+
     // ===== ⑲ 窗口标题 =====
     console.log('⑲ 窗口标题')
     const htmlSrc = readFileSync('src/renderer/index.html', 'utf8')
