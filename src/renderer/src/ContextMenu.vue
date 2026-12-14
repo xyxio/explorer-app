@@ -30,11 +30,6 @@ const visibleItems = computed(() => props.items)
 // formHint 存校验不通过时的提示,提交成功就清空。
 const formValues = ref({})
 const formHint = ref('')
-const fieldEls = {}
-
-const bindField = (key, el) => {
-  if (el) fieldEls[key] = el
-}
 
 // 菜单刚打开的时间戳。
 // 真实右键的事件顺序是 mousedown → contextmenu → (mouseup 之后还可能再来一次 mousedown)。
@@ -75,14 +70,10 @@ watch(
       y: Math.min(Math.max(0, props.y), maxY)
     }
     // 有内嵌表单就把光标放进第一个输入框并全选,省一次点击
-    if (formItem) {
-      const first = formItem.form.fields[0]
-      const el = first && fieldEls[first.key]
-      if (el) {
-        el.focus()
-        el.select()
-      }
-    }
+    // 不自动聚焦。
+    // 菜单打开时把光标塞进输入框并全选，看着像是"已经进入编辑状态"，
+    // 但我们只是打开了菜单，用户可能只是想点"整组上移"。
+    // 让用户自己决定要不要点输入框，需要改的时候点一下就是了。
   }
 )
 
@@ -165,7 +156,6 @@ onUnmounted(() => {
           <input
             v-model="formValues[f.key]"
             class="field-input"
-            :ref="el => bindField(f.key, el)"
             :placeholder="f.placeholder || ''"
             @keydown.enter.prevent="onFormSubmit(item)"
             @keydown.stop
