@@ -442,17 +442,19 @@ const findFreeName = async (dir, name, existing) => {
     check('默认自定义排序', appSrc.includes("const sortMode = ref('custom')"))
     check('有 displayItems 计算属性', appSrc.includes('const displayItems = computed('))
     check('列表用 displayItems 渲染', appSrc.includes('v-for="item in displayItems"'))
-    check('有切换排序函数', appSrc.includes('const setSortMode ='))
     check('有上移下移函数', appSrc.includes('const moveItem ='))
-    // 首次切到自定义时要把当前顺序记下来，否则第一次切过去是空的。
-    // 注意：只能在这个文件夹还没有顺序时记，有顺序时记会覆盖用户排好的结果
-    check('首次切自定义时落初始顺序', appSrc.includes('syncOrderFromDisplay()'))
+    // 第一次给某个文件夹排序时，把当前顺序记下来当起点，
+    // 否则顺序是空的，用户一按上移会和"切换前的顺序"对不上
+    check('首次排序落初始顺序', appSrc.includes('syncOrderFromDisplay()'))
     // 新项排在末尾，不能打乱已排好的顺序
     check('未记录项排到末尾', appSrc.includes('Number.MAX_SAFE_INTEGER'))
     // 名称排序下上移下移要置灰（顺序是算出来的，挪了没用）
     check('名称排序下挪动置灰', appSrc.includes("disabled: !isCustom || idx <= 0"))
-    check('切回自定义不覆盖已有顺序', /mode === 'custom' && currentOrder\.value\.length === 0/.test(appSrc))
     check('右键菜单没有排序切换', !appSrc.includes("label: '名称排序'"))
+    // 自定义排序是这个应用的立身之本，界面上不再提供"名称排序"入口
+    check('没有名称排序按钮', !appSrc.includes('class="scheme-name"'))
+    check('没有名称排序入口', !appSrc.includes("setSortMode('name')"))
+    check('sortMode 固定为 custom', appSrc.includes("const sortMode = ref('custom')"))
     // 存储要有防御：坏数据不能让页面崩
     check('读方案有数组校验', appSrc.includes('Array.isArray(v)'))
 
@@ -494,8 +496,6 @@ const findFreeName = async (dir, name, existing) => {
     // 注意要深拷贝：schemeOrders 是 Vue 响应式代理，直接过 IPC 会克隆失败
     check('新建方案复制当前排序', /ordersWrite\(n, plain\)/.test(appSrc))
     check('过 IPC 前先深拷贝', appSrc.includes('JSON.parse(JSON.stringify(schemeOrders.value'))
-    // 切方案要顺手把模式切回 custom，否则点了方案列表还停在名称排序
-    check('切方案恢复自定义排序', /const switchScheme[\s\S]{0,200}sortMode\.value = 'custom'/.test(appSrc))
     // 一个方案都没有时自动建"默认"，免得界面空白
     check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {})"))
     // 工具栏上是方案切换器，不是原来的排序方式切换

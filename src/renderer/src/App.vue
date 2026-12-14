@@ -47,11 +47,10 @@ const readDirSafe = async path => {
 }
 
 // ===== 排序 =====
-// 两种排序方式:
-//   'custom' —— 默认。用户自己定的顺序,存在项目目录 orders/ 下的一套方案里
-//   'name'   —— 主进程 read-dir 已按"文件夹优先 + 名称 zh-CN"排好,直接用它的顺序
-// 为什么默认自定义:这个应用的核心就是"我的顺序我说了算",
-// 每次打开都要手动切一次太别扭。
+// 排序方式现在只有 'custom' 一种 —— 自定义排序是这个应用的立身之本,
+// 界面上不再提供切换(原来的"名称"按钮已去掉)。
+// 保留 sortMode 而不写死:displayItems 里那条分支还在,
+// 以后真要加别的排序方式,改这里的判断就行,不用再动列表渲染。
 const sortMode = ref('custom')
 
 // 排序数据存在项目目录 orders/ 下的 json 文件里,一个文件一套方案。
@@ -123,12 +122,9 @@ const refreshSchemes = async (prefer) => {
   }
 }
 
-// 切换方案。
-// 切方案就意味着"我要用这套自定义顺序",所以顺手把排序模式切回 custom ——
-// 否则点了方案按钮,列表还停在名称排序上,看着像点了没反应。
+// 切换方案。排序方式恒为自定义,所以这里只换数据。
 const switchScheme = async (name) => {
   if (name !== schemeName.value) await loadScheme(name)
-  sortMode.value = 'custom'
 }
 
 // 新建一套方案:输入名字,把当前方案的排序复制过去当起点
@@ -152,7 +148,6 @@ const newScheme = () => {
       const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
       await window.api.ordersWrite(n, plain)
       await refreshSchemes(n)
-      sortMode.value = 'custom' // 新建出来就是要用的,顺手切回去
     } catch (e) {
       errorMsg.value = `新建方案失败:${explainError(e)}`
     }
@@ -199,12 +194,21 @@ const displayItems = computed(() => {
   })
 })
 
-// 把当前展示顺序写进当前方案(第一次进自定义、调整后调用)
+// 把当前展示顺序写进当前方案。
+// 用在一个文件夹"还没排过"的时候:先落一份基线,
+// 这样用户第一次按上移时,交换的是他正在看的那个顺序,而不是名称序。
+// 排过的文件夹不会被覆盖 —— 覆盖过一次,表现为"自定义排序切走再切回就没了"。
 const syncOrderFromDisplay = () => {
   const names = displayItems.value.map(x => x.name)
   if (names.length === 0) return
   schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: names }
   saveScheme()
+}
+
+// 进了某个文件夹,如果它还没有自定义顺序,就把当前顺序记下来当基线
+const ensureOrderBaseline = () => {
+  if (currentOrder.value.length > 0) return
+  syncOrderFromDisplay()
 }
 
 // 把某一项往上/下挪一格。
@@ -224,19 +228,6 @@ const moveItem = (item, dir) => {
   saveScheme()
 }
 
-// 切换排序方式。
-// 第一次切到自定义时,把当前看到的顺序记下来当起点 ——
-// 否则顺序是空的,列表看起来没变化,但用户一挪就和"原来的顺序"对不上。
-//
-// 已经有顺序的文件夹绝不能再覆盖: 之前写成"切到自定义就同步一次",
-// 结果从名称排序切回来时,当前显示的是名称序,直接覆盖掉了用户排好的顺序,
-// 表现为"自定义排序切走再切回来就没了"。现在只有从没排过的才落初始顺序。
-const setSortMode = (mode) => {
-  if (mode === sortMode.value) return
-  if (mode === 'custom' && currentOrder.value.length === 0) syncOrderFromDisplay()
-  sortMode.value = mode
-}
-
 // ===== 目录树相关状态 =====
 const drives = ref([]) // 本机所有盘符(树的最顶层),来自主进程 list-drives
 const treeOf = ref({}) // 已展开节点的子项,键是目录完整路径。没展开的路径这里就没有记录
@@ -251,6 +242,8 @@ const loadDir = async target => {
     const list = await readDirSafe(currentPath.value)
     items.value = list || [] // 读失败就清空列表,而不是留着上一个目录的内容骗人
     if (list) await revealPath(currentPath.value) // 读成功了才同步树;失败了树保持原样
+    // 新目录第一次进来时落一份排序基线,让第一次上移/下移有据可依
+    if (list && list.length) ensureOrderBaseline()
   } finally {
     isLoading.value = false
   }
@@ -1101,16 +1094,6 @@ const revealPath = async path => {
             <button type="button" class="scheme-dir" title="打开排序文件所在目录" @click="openOrdersDir">
               目录
             </button>
-            <!-- 名称排序还留着:偶尔想按字母看一下,或者自定义顺序没排过这个文件夹时对比用 -->
-            <button
-              type="button"
-              class="scheme-name"
-              :class="{ active: sortMode === 'name' }"
-              title="临时按名称排序(不改动方案)"
-              @click="setSortMode('name')"
-            >
-              名称
-            </button>
           </div>
           <!-- 剪贴板里还有东西时提示一下,免得忘了自己复制过什么 -->
           <span v-if="clipboard.paths.length" class="clip-hint">
@@ -1398,8 +1381,7 @@ button:disabled {
 /* 新建/删除/打开目录这几个小方按钮 */
 .scheme-add,
 .scheme-del,
-.scheme-dir,
-.scheme-name {
+.scheme-dir {
   flex-shrink: 0;
   padding: 3px 8px;
   border: 1px solid var(--border);
@@ -1419,23 +1401,6 @@ button:disabled {
 }
 .scheme-del:disabled {
   color: var(--text-dim);
-  cursor: default;
-}
-/* 名称排序是个"临时视角",和方案并排但视觉上分开一点 */
-.scheme-name {
-  margin-left: 2px;
-  color: var(--text-dim);
-}
-.scheme-name:hover:not(.active) {
-  background: var(--bg-hover);
-  color: var(--text);
-  border-color: var(--text-dim);
-}
-.scheme-name.active {
-  background: var(--bg-selected);
-  border-color: var(--text-dim);
-  color: var(--text);
-  font-weight: 600;
   cursor: default;
 }
 /* 列表容器:包住 ul 和下方空白区,框选在这一层起。
