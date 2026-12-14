@@ -1,8 +1,10 @@
 # 个性化资源管理器软件 — Handoff
 
-> 交接文档。最近更新于 2026-12-13，此时项目 14 次提交，已推送到 GitHub 私有仓库。
-> 应用源码 599 行（含 index.html），另有 133 行纯 Node 验证脚本 `verify.js`。
+> 交接文档。最近更新于 2026-12-14，此时项目 57 次提交，已推送到 GitHub 私有仓库。
+> 应用源码约 3700 行（main 463 + preload 42 + renderer 3186），另有 755 行纯 Node 验证脚本 `verify.js`。
 > 目的：即使换一个 AI 会话、换一台机器、隔几个月回来，也能接着往下做。
+
+**这份文档不是"怎么从零搭一个 Electron 应用"的教程**，而是"这个项目现在长什么样、为什么长这样、哪些坑已经踩过"。想快速接手看第一、二、八、九节就够。
 
 ---
 
@@ -39,62 +41,150 @@ vite-plugin-vue-devtools 8.2.1
 
 ## 二、当前能做什么
 
+这是一个**高度个性化**的资源管理器，不是 Windows 资源管理器的通用替代品。核心差异在于：
+**排序完全由用户自己定，并且能按文件夹记住、按多套方案切换、还能把若干项编成一组**。
+
+### 视图与导航
+
 | 功能 | 状态 | 实现位置 |
 |---|---|---|
 | 列出目录内容 | 可用 | `read-dir` 通道 |
-| 点文件夹进入子目录 | 可用 | `App.vue` 的 `openItem` |
-| 上一级返回 | 可用 | `parent-path` 通道（`dirname`） |
-| 双击打开文件 | 可用 | `open-file` 通道（`shell.openPath`） |
-| 文件夹优先排序 | 可用 | 主进程 `.sort()` |
-| 中文拼音排序 | 可用 | `localeCompare(..., 'zh-CN')` |
-| 单击选中态保留 | 可用 | `selectedPath` ref + `:class` |
-| 空目录提示 | 可用 | `v-if="items.length === 0"` |
-| 文件系统真实图标 | 可用 | `app.getFileIcon` + 按扩展名缓存 |
-| 目录图标 | **用 emoji 兜底** | 见"已知问题" |
-| **盘符枚举** | 可用 | `list-drives` 通道，A-Z 逐个试探 |
-| **左侧目录树** | 可用 | `TreeNode.vue` 递归组件 + 懒加载 |
-| **树与列表联动** | 可用 | `revealPath` 自动展开到当前路径 |
-| **错误处理** | 可用 | 顶部错误条 + 错误码分类 |
-| **加载状态** | 可用 | `isLoading` 显示"读取中…" |
-| **深色主题** | 可用 | CSS 变量 + `prefers-color-scheme` 自动跟随 |
-| 打包成 exe | 未做 | — |
-| 路径可输入 | 未做 | — |
+| 点文件夹进入 / 双击打开文件 | 可用 | `App.vue` 的 `openItem` |
+| 面包屑地址栏（`此电脑 › D: › DSH`） | 可用 | `pathSegments` 计算属性 |
+| 点面包屑某段跳转 | 可用 | `gotoSegment` |
+| 点面包屑空白进入编辑态，手动输路径 | 可用 | `startEditPath` |
+| 左侧目录树（懒加载、递归组件） | 可用 | `TreeNode.vue` |
+| 侧边栏收/展，**启动时默认收起** | 可用 | `sidebarCollapsed` 初值 `true` |
+| 树与列表联动（展开到当前路径） | 可用 | `revealPath` |
+| 树空白处右键 → 收起/展开整棵树 | 可用 | `onTreeBlankContextMenu` |
+| 树顶层直接平铺盘符（无"此电脑"节点） | 可用 | 树模板 `v-for="drive in drives"` |
+| 文件系统真实图标（按扩展名缓存） | 可用 | `app.getFileIcon` |
+| 盘符用 SVG 硬盘图标、文件夹用 emoji | 可用 | `TreeNode.vue` / `App.vue` |
+
+### 排序（核心功能）
+
+| 功能 | 状态 | 实现位置 |
+|---|---|---|
+| **自定义排序**（唯一排序方式） | 可用 | `sortMode` 固定为 `'custom'` |
+| 右键单项 → 上移 / 下移 | 可用 | `moveItem` |
+| 组内项目的挪动受组边界限制 | 可用 | `canMove` |
+| **多套排序方案**（一个 json 一套） | 可用 | `orders/` 目录 + `schemeList` |
+| 工具栏点方案名切换 | 可用 | `switchScheme` |
+| ＋ 新建方案（复制当前顺序当起点） | 可用 | `newScheme` |
+| － 删除当前方案 | 可用 | `deleteScheme` |
+| **右键方案按钮 → 内嵌输入框改名** | 可用 | `onSchemeContextMenu` |
+| 方案数据存项目目录 `orders/*.json` | 可用 | `ORDERS_DIR` |
+
+### 分组
+
+| 功能 | 状态 | 实现位置 |
+|---|---|---|
+| 框选 / Ctrl 多选 → 右键「归为一组」 | 可用 | `makeGroup` |
+| 组显示为彩色边框 + 组名横幅 | 可用 | `.group-box` / `.group-head` |
+| **右键组头横幅 → 组操作菜单** | 可用 | `onGroupContextMenu` |
+| 组名 / 颜色在菜单里内嵌输入框修改 | 可用 | ContextMenu 的 `form` 项 |
+| 整组上移 / 下移（到边界置灰） | 可用 | `moveGroup` / `canMoveGroup` |
+| 解散组 | 可用 | `ungroup` |
+| 同组成员在列表里自动聚拢 | 可用 | `pullGroupsTogether` |
+| 分组跟着方案存 | 可用 | 方案文件的 `groups` 字段 |
+
+### 选择与框选
+
+| 功能 | 状态 | 实现位置 |
+|---|---|---|
+| 单击选中 | 可用 | `selectItem` |
+| Ctrl+单击加选/减选 | 可用 | `selectItem` |
+| Shift+单击连选 | 可用 | `selectItem` + `lastClickedPath` |
+| **空白处拖框选中** | 可用 | `onListMouseDown` / `applyMarquee` |
+| 框选矩形（蓝色半透明） | 可用 | `.marquee` + `marqueeStyle` |
+| 多选后右键 → 批量复制/剪切/删除 | 可用 | `copy-many` / `cut-many` / `trash-many` |
+
+### 隐藏文件过滤
+
+| 功能 | 状态 | 实现位置 |
+|---|---|---|
+| 过滤 Hidden 属性文件 | 可用 | `getHiddenNames` → PowerShell |
+| 过滤 System 属性文件 | 可用 | 同上 |
+| 过滤点开头的文件 | 可用 | `startsWith('.')` |
+| **工具栏三个开关分别控制** | 可用 | `showFlags` + `.show-switch` |
+| 多属性文件用「或」判定 | 可用 | 见主进程过滤逻辑 |
+| 开关状态存进方案 | 可用 | 方案文件的 `show` 字段 |
+
+### 其他
+
+| 功能 | 状态 | 实现位置 |
+|---|---|---|
+| 新建文件夹 / 文件 | 可用 | `mkdir` / `create-file` 通道 |
+| 重命名 | 可用 | `rename` 通道 |
+| 复制 / 剪切 / 粘贴（应用内剪贴板） | 可用 | `transfer` 通道 |
+| 删除到回收站（可恢复） | 可用 | `trash` 通道 |
+| 同名冲突处理（跳过/覆盖/重命名） | 可用 | `onConflict` 参数 |
+| 深色主题自动跟随系统 | 可用 | CSS 变量 + `prefers-color-scheme` |
+| 错误统一走顶部红条 | 可用 | `errorMsg` |
+| 加载状态提示 | 可用 | `isLoading` |
+| 打包成 exe / 代码签名 | **未做** | 用户明确说先不做 |
 
 ---
 
 ## 三、架构：三层代码两个进程
 
 ```
-┌──────────────────────────────────────────────┐
-│ 主进程  src/main/index.js（102 行）           │
-│   Node 环境：读写文件、开窗口、系统图标        │
-│   入口：package.json 的 "main": out/main/index.js │
-└───────────────┬──────────────────────────────┘
+┌──────────────────────────────────────────────────────┐
+│ 主进程  src/main/index.js（463 行）                   │
+│   Node 环境：读写文件、开窗口、系统图标、查文件属性     │
+│   入口：package.json 的 "main": out/main/index.js    │
+└───────────────┬──────────────────────────────────────┘
                 │ IPC，通道名必须两边一致
-┌───────────────┴──────────────────────────────┐
-│ 渲染进程  src/renderer/（Chromium 页面）      │
-│                                               │
-│  ├ 隔离世界：src/preload/index.js（18 行）    │
-│  │   唯一能用 ipcRenderer / contextBridge     │
-│  │                                            │
-│  └ 主世界：                                   │
-│      ├ App.vue（399 行）   布局、列表、树状态 │
-│      └ TreeNode.vue（63 行）递归树节点组件    │
-└──────────────────────────────────────────────┘
+┌───────────────┴──────────────────────────────────────┐
+│ 渲染进程  src/renderer/（Chromium 页面）              │
+│                                                       │
+│  ├ 隔离世界：src/preload/index.js（42 行）             │
+│  │   唯一能用 ipcRenderer / contextBridge             │
+│  │                                                    │
+│  └ 主世界：                                            │
+│      ├ App.vue（2404 行）  布局、列表、树、排序、分组   │
+│      ├ TreeNode.vue（223 行）递归树节点                │
+│      ├ ContextMenu.vue（353 行）右键菜单 + 内嵌表单    │
+│      └ Modal.vue（201 行）模态框（输入/确认/冲突处理）  │
+└──────────────────────────────────────────────────────┘
 ```
 
 **关键规则**：渲染进程不能读文件，一切经 preload 转发到主进程。
 
-### 四个 IPC 通道
+**响应式数据的边界**：`ref` / `computed` 里存的东西是 Vue 的 Proxy，
+**不能直接塞进 `ipcRenderer.invoke`** —— 结构化克隆会在 Proxy 上失败，
+而且失败是静默的（不抛错、不写文件）。过 IPC 前先
+`JSON.parse(JSON.stringify(...))` 转成普通对象。这个坑在"新建方案"上实际踩过。
+
+### 十六个 IPC 通道
 
 | 通道名 | preload 方法 | 主进程做什么 |
 |---|---|---|
-| `read-dir` | `readDir(dirPath)` | 读目录 + 取图标 + 排序 |
+| `read-dir` | `readDir(dirPath, show)` | 读目录 + 取图标 + 排序 + 按三类开关过滤隐藏项 |
 | `parent-path` | `getParentPath(dirPath)` | `dirname` 取上一级 |
 | `open-file` | `openFile(filePath)` | `shell.openPath` |
 | `list-drives` | `listDrives()` | 枚举 A-Z 盘符 |
+| `mkdir` | `mkdir(parentPath, name)` | 新建文件夹 |
+| `create-file` | `createFile(parentPath, name)` | 新建文件 |
+| `rename` | `rename(oldPath, newName)` | 重命名 |
+| `trash` | `trash(targetPath)` | 删除到回收站 |
+| `transfer` | `transfer(sources, destDir, mode, onConflict)` | 复制/移动 |
+| `path-exists` | `pathExists(targetPath)` | 判断路径是否存在 |
+| `orders-list` | `ordersList()` | 列出 `orders/` 下所有方案 |
+| `orders-read` | `ordersRead(name)` | 读一套方案 |
+| `orders-write` | `ordersWrite(name, orders, groups, show)` | 写一套方案（先写 .tmp 再 rename） |
+| `orders-delete` | `ordersDelete(name)` | 删一套方案 |
+| `orders-open-dir` | `ordersOpenDir()` | 打开 `orders/` 目录 |
 
 **新增通道要改两处**：主进程 `ipcMain.handle('名字')` + preload `invoke('名字')`。**名字写错不报错，只是永远 pending**。
+
+### "此电脑"是个虚拟目录
+
+它没有真实路径，用 `'::computer'` 当标记（`const COMPUTER`）。
+`loadDir` / `loadChildren` / `revealPath` / `goUp` / `pathSegments` 里都先判断
+`isComputer(path)`，是的话走内存里的 `drives` 列表，**不去 readdir 一个假路径**。
+
+它只出现在**面包屑地址栏最前面**，**不在目录树里**（树顶层直接平铺盘符）。
 
 ---
 
@@ -105,22 +195,48 @@ D:\DSH\个性化资源管理器软件\
 ├── package.json               依赖、脚本、main 字段
 ├── package-lock.json          精确版本锁定（必须入库）
 ├── electron.vite.config.mjs   三端构建配置
-├── verify.js                  纯 Node 验证脚本,不开窗口,18 项检查
-├── .gitignore                 排除 node_modules / out / .idea / .vscode
-├── .gitattributes             * text=auto（统一 LF）
+├── verify.js                  纯 Node 验证脚本,不开窗口,约 250 项检查
 ├── handoff.md                 本文档
+├── .gitignore                 排除 node_modules / out / .idea / .vscode / orders / 临时文件
+├── .gitattributes             * text=auto（统一 LF）
+├── orders/                    【不入库】排序方案,一个 json 一套。首次运行自动建
 └── src/
-    ├── main/index.js          主进程，102 行
-    ├── preload/index.js       安全桥，18 行
+    ├── main/index.js          主进程，463 行
+    ├── preload/index.js       安全桥，42 行
     └── renderer/
         ├── index.html         页面骨架
         └── src/
             ├── main.js        挂载 Vue，5 行
-            ├── App.vue        布局、文件列表、树状态，399 行
-            └── TreeNode.vue   递归树节点，63 行
+            ├── App.vue        主界面，2404 行
+            ├── TreeNode.vue   递归树节点，223 行
+            ├── ContextMenu.vue 右键菜单 + 内嵌表单，353 行
+            └── Modal.vue      模态框，201 行
 ```
 
 **`out/` 是构建产物，不入库**。dev 模式下 `out/` 只有 `main` 和 `preload`，`renderer` 在内存里由 Vite 服务器提供。
+**`orders/` 也不入库** —— 那是个人排序偏好，跟着备份文件夹走就行。
+
+### 排序方案文件长什么样
+
+```json
+{
+  "version": 1,
+  "name": "默认",
+  "orders": {
+    "D:\\DSH": ["备份", "笔记软件", "安卓专注模式", "..."]
+  },
+  "groups": {
+    "D:\\DSH": [
+      { "id": "g1", "name": "开发", "color": "#4a9eff", "items": ["备份", "笔记软件"] }
+    ]
+  },
+  "show": { "hidden": false, "system": false, "dot": false }
+}
+```
+
+- `orders` 的键是**文件夹完整路径**，值是**名字数组**（不是完整路径 —— 更短、更好读）
+- `groups` 里同一组的项在 `orders` 数组里必须**连续排列**，这是"共享一个排序位置"的实现方式
+- `show` 是三类隐藏文件的显示开关
 
 ---
 
@@ -238,6 +354,82 @@ const errorCodeOf = e => {
 
 ---
 
+### 交互类（2026-12-14 这一轮集中踩到的）
+
+这几个都属于"代码看着没问题，但真实鼠标就是不行"，而且**用合成事件测不出来**。
+
+#### 右键菜单一闪就消失 —— 同一个事件被处理了两次
+
+- **症状**：右键空白处，菜单完全不出现；用 CDP 看 DOM 才发现 `MENU_APPEARED` 之后
+  1 毫秒就有 `MENU_GONE`。菜单确实弹了，只是立刻被关掉。
+- **根因**：`ContextMenu.vue` 里有两个 document 级监听：
+  - `App.vue` 的 `onBlankContextMenu` 靠 `contextmenu` 事件**打开**菜单
+  - `ContextMenu.vue` 的 `onDocContextMenu` 靠 `contextmenu` 事件**关闭**菜单（"点外面就关"）
+  同一个事件先打开、再冒泡到 document 被当成"点了外面"，立刻 close。
+- **修法**：记录菜单打开时间戳，`IGNORE_MS = 250` 内的 document 级 mousedown/contextmenu 一律忽略。
+
+#### 合成事件测不出这类问题
+
+- `dispatchEvent(new MouseEvent(...))` **不走完整的冒泡链**，测什么都过。
+- 必须用 `Input.dispatchMouseEvent`（CDP）发**真实**事件，配合 `MutationObserver` 盯 DOM 才看得见。
+- 本项目因此吃过大亏：右键菜单查了好几轮都"代码是对的"，实际用户一次都没成功。
+
+#### 列宽拖拽整体回退过
+
+- 拖拽在自动化测试下全部通过，真实鼠标下始终拖不动。
+- 根因是 `pointerdown` 的**隐式指针捕获**：指针被自动捕获到那个元素上，
+  `window` 上的 `pointermove` 收不到。修法要 `setPointerCapture` + 捕获阶段监听。
+- 修完用户仍然反馈不行，**直接整体回退**（commit `42b4e5d`），列宽改回固定值。
+- **教训**：`sendInputEvent` / 合成事件**不复现指针捕获**，自动化给的绿灯是假绿灯。
+
+#### 布局挤压导致"点不到"
+
+- `blank-filler`（列表下方空白区）原来写 `flex: 1`，等于 `flex-shrink: 1`。
+  列表一长，浏览器优先压缩这块空白，压到 0 高度就完全点不到了。
+- **修法**：`flex: 1 0 auto`（`flex-shrink: 0`）+ 列头那一行也挂右键。
+- **教训**：判断"能不能点到"，不能只看 DOM 在不在，要看 `getBoundingClientRect()` 的实际尺寸。
+
+#### 组框裂成两个同名框
+
+- `.file-list li` 是 `display: grid`（三列布局），组框也是 `li`。
+  套在 grid 里，组头和第一个行会被当成 grid 的列位，**行宽被压成 90px，名字全挤没了**。
+- **修法**：`.file-list li.group-box { display: block; grid-template-columns: none; }`
+- 另一个相关问题：顺序数据里同组成员可能被别的项隔开，
+  显示时要靠 `pullGroupsTogether` 把它们拉到一起，否则会裂成两个框。
+
+#### Vue 的响应式 Proxy 不能直接过 IPC
+
+- `schemeOrders.value` 是 Proxy，塞进 `ipcRenderer.invoke` 会在结构化克隆那步**静默失败**
+  （不抛错、不写文件）。
+- **修法**：过 IPC 前 `JSON.parse(JSON.stringify(...))`。
+
+#### 同一个 tick 里先 false 再 true，Vue 认为没变化
+
+- 想在点菜单项时"换一份菜单内容"，写成：
+  ```js
+  menuShow.value = false      // 先关
+  menuItems.value = [...]     // 换内容
+  menuShow.value = true       // 再开
+  ```
+  Vue 批处理看到最终值还是 `true`，**不会重新渲染**，菜单纹丝不动。
+- **修法**：`await nextTick()` 让"关闭"先真正生效，再打开。
+
+#### 组内项目的上移越出了组框
+
+- `moveItem` 只判断列表头尾，没管组边界。组内第一项往上移会和组外的前一项交换，
+  那一项就**悄悄脱离了框**，排序数组和分组数据对不上。
+- **修法**：组成员只能和同组成员交换；边界处用 `canMove` 判断并置灰。
+
+### PowerShell / Windows 属性类
+
+| 问题 | 说明 |
+|---|---|
+| `fs.stat().mode` 读不出 Hidden/System | Windows 上恒为 `100666`，必须调 `[System.IO.File]::GetAttributes` |
+| 中文文件名乱码 | PowerShell 必须 `[Console]::OutputEncoding = UTF8`，用环境变量传路径避开引号问题 |
+| 一个文件同时有 Hidden+System | `desktop.ini`、`pagefile.sys` 都是。判定用「或」：开任意一个开关就显示 |
+
+---
+
 ## 七、几个关键设计决定（附原因）
 
 ### 为什么 `package.json` 的 `main` 指向 `out/`
@@ -288,6 +480,65 @@ Electron 启动读这个字段，要的是**能直接运行的 JS**。源码用 
 `alert` 会打断操作且必须手动确认。目录树懒加载时一次读失败就可能连弹多个，非常烦人。
 改成顶部一条红色横条，带 `×` 可关闭，不阻塞任何操作。
 
+### 为什么排序数据放项目目录的文件，不放浏览器本地存储
+
+原来放 `localStorage`，两个毛病：
+
+1. 它跟着**窗口的用户数据目录**走，清缓存 / 换机器 / 重装就没了
+2. 只能存一套，想要"工作一套、日常一套"做不到
+
+改成项目目录下的 `orders/*.json`，一个文件一套方案。
+**备份项目就等于备份了排序**，还能同时留多套。
+`orders/` 进 `.gitignore` —— 那是个人偏好，不该跟代码混在一起。
+
+### 为什么默认就是自定义排序
+
+这个应用的核心就是"我的顺序我说了算"。每次打开都要手动切一次太别扭。
+`sortMode` 固定为 `'custom'`，界面上不再提供"名称排序"的入口 ——
+摆一个切换按钮等于告诉用户"你也可以不用自定义"，反而削弱了核心功能。
+
+### 为什么组的操作只在组头横幅上
+
+右键组内项目时，同一个菜单里混着"这一项的"（打开/重命名/删除）和
+"这个组的"（改组名/解散）两套语义，很容易点错。
+所以：**组内项目右键只做文件操作，组操作统一从组头那条横幅进**。
+
+### 为什么组名/颜色用菜单内嵌输入框，不用弹窗
+
+改个组名这种小操作，走"点菜单项 → 弹模态框 → 输入 → 点确定"四步太重。
+`ContextMenu.vue` 支持 `form` 型菜单项，输入框直接放在菜单里，一次提交。
+校验不通过就**在菜单里显示红字、不关闭** —— 关掉再让人重开一次太烦。
+
+### 为什么三类隐藏文件用「或」判定
+
+`desktop.ini`、`pagefile.sys`、`System Volume Information` 都是
+**Hidden + System 双属性**。用「与」的话，开了"系统文件"却看不到 `desktop.ini`，很费解。
+
+用户开某个开关的意图是"我要看这一类"，**不是"我要看恰好只属于这一类的"**。
+所以只要属于任意一个已打开的类别就显示。
+
+### 为什么「此电脑」只在面包屑里，不在树里
+
+树是用来快速跳目录的，多一层"此电脑"根节点等于**所有盘符都要多点一次**。
+所以树顶层直接平铺盘符。
+
+面包屑里保留它，因为那是"退回到盘符列表"最自然的入口，不用跑到左边树里去点。
+
+### 为什么侧边栏默认收起
+
+绝大多数操作都在右边列表里完成，树只在跳目录时才用得上。
+一打开就占着 260px 宽度不划算。收起后左侧只剩 29px 窄边，列表从 726px 变成 958px。
+
+### 为什么选中用 Set 不用数组
+
+框选时鼠标每移动一帧都要判断"这一项选没选中"。
+`Set.has` 是 O(1)，数组 `includes` 是 O(n)，几十项一起框会明显卡顿。
+
+### 为什么框选的拖动监听挂在 window 上
+
+不是挂在容器上。鼠标拖出窗口边界时事件仍然要收到，否则框会卡在边界上不动。
+矩形本身必须 `pointer-events: none`，否则鼠标一进入矩形区域就收不到 `mousemove`，框立刻卡住。
+
 ### 为什么主题用 CSS 变量
 
 配色集中在 `:root` 一组变量里，加主题、调色只改一处。
@@ -300,56 +551,91 @@ Electron 启动读这个字段，要的是**能直接运行的 JS**。源码用 
 
 ### 当前
 
-```
-* main   9733767 新增 verify.js 纯 Node 验证脚本,测试不再需要开窗口
-```
+**57 次提交，已推送到 GitHub 私有仓库** `https://github.com/xyxio/explorer-app`。
+**只有 `main` 一条分支**，没有特性分支（单人项目，一路往前推更省事）。
 
-**12 次提交，全部在本地。没有远程仓库。只有 `main` 一条分支。**
-
-### 提交历史（由新到旧）
+### 最近 30 条提交（由新到旧）
 
 ```
-9733767 新增 verify.js 纯 Node 验证脚本,测试不再需要开窗口
-8677389 更新 handoff:同步当前状态,新增不抢焦点的测试规矩
-ef6a73f 适配深色主题:改用 CSS 变量,跟随系统自动切换
-00421cf 加入错误处理与加载状态
-272e851 实现左侧目录树:盘符枚举 + 递归 TreeNav + 与文件列表联动
-dbde568 添加项目交接文档 handoff.md
-3d7fdfe 实现系统图标:按扩展名缓存,目录用 emoji 兜底
-65f6695 实现选中态与排序:文件夹优先,中文按拼音
-0a84a94 实现双击打开文件:shell.openPath 交给系统默认程序
-be7a814 实现目录导航:进入子目录、上一级返回、初始化读取
-1872d9d 实现目录读取:主进程 read-dir 通道,界面列出文件
-b4262ab 搭建 Electron + Vue 3 骨架,窗口能显示界面
+2fce9e0 方案改名：右键方案按钮出菜单，内嵌输入框
+ffa7ad0 改组名和改颜色改成菜单内嵌输入框
+9028265 左侧边栏改成启动时默认收起
+dac0603 路径栏加上"此电脑"这一段，目录树去掉"此电脑"节点
+327996a "系统"按钮文案改成"系统文件"
+f16964a 隐藏文件开关按钮改文案，多属性文件改用"或"判定
+311173f 加三类隐藏文件的显示开关，去掉工具栏的"目录"按钮
+7fbbc0a 组的操作改从组头横幅右键进，组名和颜色用输入框改
+2dbc7a3 忽略临时提交信息文件
+edf2552 修组菜单点不开、组成员挪出组外
+6278f68 误提交的提交信息文件移除
+10cf553 加分组功能，树根改成此电脑
+05795fb 去掉"名称"排序按钮，排序核心固定为自定义
+bd41e26 排序改存项目目录的 orders/ 下,支持多套方案
+9faf34f 加框选和多选
+d3474e0 修自定义排序切走再切回就丢失
+569ae9f 去掉右键菜单里的刷新
+7fac3d6 去掉右键菜单里的排序切换，只保留工具栏
+b6dd244 修掉右键菜单一闪就消失（根因）
+4f25080 去掉工具栏上的排序提示
+f08500a 排序切换从右键菜单挪到工具栏
+911ba6a 右键菜单入口扩展到列头
+0ede178 盘符节点改用硬盘图标
+22c09c3 加自定义排序（右键菜单调整顺序）
+b09d01b 去掉地址栏左边的"路径"标签
+6f986f3 地址栏改成面包屑导航
+42b4e5d 回退列宽拖拽功能
+7da0feb 真正修掉列宽拖不动（指针捕获问题）
+bc0ed20 修列宽手柄位置错误和拖不动
+e6e236a 去掉上一级/刷新按钮,列宽可拖拽
 ```
 
-### 分支工作流
+### 推送必须带代理
+
+GitHub 走本地代理 17890（Steam++/Watt Toolkit 提供）。**不带的直接失败**：
 
 ```bash
-git switch main
-git switch -c feature/xxx main     # 显式指定起点，不依赖当前所在
-# 写代码、提交
-git switch main
-git merge feature/xxx
-git branch -d feature/xxx
+git -c http.proxy=http://127.0.0.1:17890 -c https.proxy=http://127.0.0.1:17890 push
 ```
+
+**已知偶发失败**：`schannel: failed to receive handshake` 或
+`Empty reply from server`。这时候：
+
+- 代理端口本身是通的（`Test-NetConnection 127.0.0.1 -Port 17890` 为 True）
+- Python 通过代理访问 GitHub 能拿到 200
+- **是 Git 的 schannel（Windows TLS 后端）和代理之间的握手偶发冲突**
+
+处理方式：**等几秒重试**，通常第 2～4 次就成功。指定
+`-c http.sslBackend=openssl` 不起作用（这个 Git 版本没编译 openssl，会提示
+`Ignoring unavailable SSL backend`）。
+
+### 提交信息约定
+
+**不用 Conventional Commits**。理由：单人项目、没有自动生成发布日志的需求、加前缀只增加负担。
+中文即可，写清"这次改了什么、为什么"。
+
+**一次提交只做一件事**。本项目严格执行这条 —— 用户会明确说
+"这个留给下一个提交，不要让提交搅乱在一起"。
+
+**提交信息里值得写的内容**（本项目的习惯）：
+
+- 现象是什么（用户怎么感知到的）
+- 根因是什么（不只是"改了哪里"）
+- 为什么这么改（有取舍的地方写清楚取舍）
+
+### 备份约定
+
+改动前备份到 `D:\DSH\备份\<功能名>-<时间戳>\`，例如
+`备份/分组功能-20261214-130714/`。备份的是**改动前的完整文件**，
+方便直接拷回去回退。
 
 ### 踩过的 git 坑
 
 | 操作 | 后果 |
 |---|---|
 | `git checkout <哈希>` | 进入游离 HEAD，新提交不属于任何分支 |
-| `git switch <哈希>` | 报错拒绝，必须加 `--detach` |
-| `git branch -D` | 强制删除不检查，但**删分支不删提交**，提交在历史里就一直在 |
-| 短哈希写 3 位 | `invalid reference`，最少 4 位 |
-| 中文提交信息 | 正常，无需特殊处理 |
-
-### 提交信息约定
-
-**不用 Conventional Commits**。理由：单人项目、没有自动生成发布日志的需求、加前缀只增加负担。写清"这次改了什么"即可，中文即可。
-
-**一次提交只做一件事**（目录树一次、错误处理一次、深色一次、文档一次），
-这样 `git log` 一眼能看出每次改了什么，出问题也好回滚。
+| `git branch -D` | 强制删除不检查，但**删分支不删提交** |
+| 中文提交信息里有 `D:\` | Bash 会把反斜杠吃掉，写成文件再 `git commit -F` |
+| `git add -A` | 会把临时文件（`.commit-msg.txt` 之类）一起提交，`.gitignore` 里要加 `.*.txt` |
 
 ---
 
@@ -377,6 +663,69 @@ git branch -d feature/xxx
 | 屏幕抓取（`CopyFromScreen`） | 需要窗口可见且在前台,必然盖住用户 |
 | 用记事本 / 计算器 / 画图做测试替身 | 弹窗、抢焦点 |
 | 反复开关窗口跑"回归" | 每次都是一次打断,累积起来非常烦 |
+
+### 用 CDP 发真实鼠标事件（验证交互的唯一可靠办法）
+
+2026-12-14 这一轮踩够了合成事件的亏之后，确定的流程：
+
+**1. 带远程调试端口启动**
+
+```powershell
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+Start-Process '.\node_modules\electron\dist\electron.exe' `
+  -ArgumentList '.', '--remote-debugging-port=9222' -PassThru
+```
+
+**2. 从 Node 连上去**（Node 22 内置 `WebSocket`，不需要装 `ws` 包）
+
+```js
+// 拿页面目标
+const targets = await getJSON('/json')      // http://127.0.0.1:9222/json
+const page = targets.find(t => t.type === 'page')
+
+// 连 WebSocket
+const ws = new WebSocket(page.webSocketDebuggerUrl)
+// 发 Runtime.evaluate 执行 JS
+// 发 Input.dispatchMouseEvent 发真实鼠标事件
+```
+
+**3. 鼠标事件的关键参数**
+
+```js
+// 右键
+{ type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1 }
+{ type: 'mouseReleased', x, y, button: 'right', buttons: 0, clickCount: 1 }
+
+// Ctrl+单击（modifiers: 2 是 Ctrl，1 是 Alt，4 是 Shift）
+{ type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, modifiers: 2 }
+
+// 双击（clickCount 传 2）
+{ type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 2 }
+```
+
+**4. 想看清"发生了什么"，用 MutationObserver 盯 DOM**
+
+右键菜单一闪就消失那个 bug，就是靠这个定位的：
+
+```js
+window.__mut = []
+const obs = new MutationObserver(() => {
+  window.__mut.push((document.querySelector('.menu') ? 'APPEARED' : 'GONE') + ' @' + Date.now())
+})
+obs.observe(document.body, { childList: true, subtree: true })
+```
+
+时间线打出来是 `APPEARED @...466` / `GONE @...467` —— 1 毫秒之差，肉眼和合成事件都看不出来。
+
+**5. 判断"能不能点到"，看 `getBoundingClientRect()` 的实际尺寸**
+
+不能只看元素在不在 DOM 里。`width: 0` 的元素照样存在，但永远点不中。
+
+**6. 等够时间**
+
+- 右键后至少等 **900～1200ms** 再查菜单 DOM
+- 页面 reload 后至少等 **5～6 秒** 再操作（Vue 挂载 + 首次读目录）
+- `capturePage` 截图前等 **6 秒以上**，太早会拍到没画完的帧
 
 ### 实测数据（2026-12-13，500ms 粒度采样）
 
@@ -422,7 +771,7 @@ Get-Process -Id $procId | Select-Object Id, ProcessName, MainWindowTitle
 npm run verify
 ```
 
-它不开任何窗口、不碰焦点，覆盖 18 项检查：
+它不开任何窗口、不碰焦点。约 **250 项检查**，按 ㉑～㉖ 分组（早期 ①～⑳ 仍在跑）。
 
 | 组 | 检查什么 |
 |---|---|
@@ -430,9 +779,23 @@ npm run verify
 | ② 路径拆链 | 从盘符根拆到目标、逐级递增、盘符根边界 |
 | ③ 错误码提取 | 模拟跨 IPC 丢 `code`，从 message 抠出 EPERM/ENOENT/EACCES/EBUSY |
 | ④ 树字段归一化 | `fullPath` → `path`、只留文件夹、无残留字段 |
-| ⑤ 主题变量完整性 | 用到的变量都有定义、有 `prefers-color-scheme`、TreeNode 无硬编码颜色 |
+| ⑤ 主题变量完整性 | 用到的变量都有定义、有 `prefers-color-scheme`、组件无硬编码颜色 |
+| ⑩ 菜单项接线 | 每个 `{ key: '...' }` 菜单项都有对应的 `case` 分支（**自动排除内嵌表单字段**） |
+| ⑰ 树的收起/展开 | 右键菜单项、绑定位置、样式类 |
+| ⑱ 侧边栏收起 | 收/展状态切换、折叠时不渲染树内容 |
+| ⑲ 窗口标题 | `资源管理器` |
+| ⑳ 工具栏精简 | 没有上一级/刷新按钮、菜单里没有刷新项，但自动刷新机制还在 |
+| ㉑ 面包屑地址栏 | 切段、点击跳转、当前段加粗、编辑态 |
+| ㉒ 自定义排序 | 默认 `custom`、上移下移、组边界置灰 |
+| ㉓ 排序方案存文件 | 不用 localStorage、五个 orders 通道、先写后删、脏数据防御 |
+| ㉔ 多套方案切换 | 切换、新建、删除、至少留一套 |
+| ㉕ 分组 | 建组/解散/改名/换色、组成员聚拢、组边界限制、`.group-box` 覆盖 grid |
+| ㉖ 此电脑为树根 | 虚拟目录标记、面包屑里显示、盘符根上一级、树里不再有该节点 |
 
-第 ⑤ 组尤其有用：**"一半深一半浅"那个 bug 的根因（TreeNode 写了硬编码颜色）现在有自动检查兜底了。**
+**两个"有自动检查兜底"的典型**：
+
+- 第 ⑤ 组："一半深一半浅"那个 bug 的根因（组件里写了硬编码颜色）
+- 第 ⑪ 组：右键菜单一闪就消失的根因（document 级 contextmenu 被处理两次）
 
 其他验证手段：
 
@@ -506,13 +869,17 @@ rm -f .*.png .dbgapp -r     # 清掉截图和临时目录
 
 | 问题 | 严重度 | 说明 |
 |---|---|---|
-| 目录图标是 emoji | 低 | Electron on Windows 的 `getFileIcon` 限制 |
-| 无打包 | 低 | 还不能生成 exe |
-| 无远程仓库 | ~~中~~ | **已解决**：2026-12-13 推送到 GitHub 私有仓库 |
-| 路径不可输入 | 低 | 只能点、不能直接跳转 |
+| 无打包 | 中 | 还不能生成 exe。用户明确说"不用急着打包" |
+| 列宽固定不可拖 | 低 | 拖拽在真实鼠标下始终不可用，**已整体回退**（见第六章） |
+| 目录图标是 emoji | 低 | Electron on Windows 的 `getFileIcon` 对目录返回的都是磁盘图标 |
 | 图标缓存不过期 | 低 | 改了文件关联要重启程序 |
-| 树没有展开/折叠全部 | 低 | 大目录里找位置要一层层点 |
-| 深色主题不能手动切 | 低 | 只能跟随系统，没有开关 |
+| 深色主题不能手动切 | 低 | 只能跟随系统 |
+| 框选够不到列表上方的项 | 低 | 框只能从下方空白区起。原生资源管理器也这样，靠 Ctrl+A 弥补 |
+| 没有 Ctrl+A 全选 | 低 | 还没做 |
+| 没有 Esc 清空选中 | 低 | 还没做 |
+| 没有键盘快捷键 | 低 | 方向键、F2、Delete 都没绑 |
+| 剪贴板是应用内的 | 低 | 不能和系统资源管理器互相复制粘贴 |
+| 组颜色要手输 16 进制 | 低 | 没有取色器，得自己知道色值 |
 
 ---
 
@@ -520,12 +887,15 @@ rm -f .*.png .dbgapp -r     # 清掉截图和临时目录
 
 | 顺序 | 任务 | 理由 |
 |---|---|---|
-| ~~1~~ | ~~推送到 GitHub 私有仓库~~ | **已完成**（2026-12-13） |
-| 1 | 打包 exe + 签名 | 交付形态，能双击运行 |
-| 2 | 路径输入框 | 体验优化，能直接跳转 |
-| 3 | 树的全展开/折叠、当前节点滚动到位 | 大目录下找位置 |
+| ~~—~~ | ~~推送到 GitHub~~ | **已完成** |
+| ~~—~~ | ~~文件操作~~ | **已完成**（新建/删除/重命名/复制粘贴/冲突处理） |
+| ~~—~~ | ~~路径输入框~~ | **已完成**（点面包屑空白进入编辑态） |
+| 1 | 打包 exe + 签名 | 交付形态，能双击运行。用户说先不急 |
+| 2 | Ctrl+A 全选 / Esc 清空 / 方向键移动 | 框选够不到上方时没法全选，这是目前最影响效率的缺口 |
+| 3 | 取色器替代手输 16 进制 | 组颜色现在得知道色值才能改 |
 | 4 | 深色/浅色手动切换 | 目前只能跟随系统 |
-| 5 | 文件操作（新建、删除、重命名、复制粘贴） | 目前只能浏览，不能管理 |
+| 5 | 树的全展开/折叠、当前节点滚动到位 | 大目录下找位置 |
+| 6 | 组内拖拽排序 | 现在是右键上移/下移，拖拽更直观 |
 
 **注意**：交付 exe 前要先签名，否则 Windows 会弹"未知发布者"。
 签名流程见 `skill windows-code-signing`。
@@ -632,8 +1002,8 @@ https://github.com/settings/tokens → Generate new token (classic)
 
 ## 十三、给接手者（人或 AI）的话
 
-这个项目的全部应用源码只有 **599 行**（含 `index.html`；其中 5 个 js/vue 文件 587 行），
-外加 133 行验证脚本，但完整走通了 Electron 的三层架构，
+这个项目的全部应用源码约 **3700 行**（main 463 + preload 42 + renderer 3186），
+外加 755 行验证脚本，完整走通了 Electron 的三层架构，
 再加上目录树、错误处理、主题系统这几个真实工程问题。
 
 **它的价值不在于功能多少，而在于每一行都理解过。**
