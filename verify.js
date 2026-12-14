@@ -449,7 +449,7 @@ const findFreeName = async (dir, name, existing) => {
     // 新项排在末尾，不能打乱已排好的顺序
     check('未记录项排到末尾', appSrc.includes('Number.MAX_SAFE_INTEGER'))
     // 名称排序下上移下移要置灰（顺序是算出来的，挪了没用）
-    check('名称排序下挪动置灰', appSrc.includes("disabled: !isCustom || idx <= 0"))
+    check('组边界处挪动置灰', appSrc.includes('disabled: !isCustom || !canMove(item, -1)'))
     check('右键菜单没有排序切换', !appSrc.includes("label: '名称排序'"))
     // 自定义排序是这个应用的立身之本，界面上不再提供"名称排序"入口
     check('没有名称排序按钮', !appSrc.includes('class="scheme-name"'))
@@ -537,6 +537,15 @@ const findFreeName = async (dir, name, existing) => {
     check('多选有归组菜单项', appSrc.includes("key: 'make-group'"))
     check('组成员有组菜单', appSrc.includes("key: 'group-menu'"))
     check('组菜单有各项处理', appSrc.includes("case 'group-rename'") && appSrc.includes("case 'group-ungroup'"))
+    // 组成员的上移下移不能越出组边界 —— 越出去就悄悄脱组了
+    check('组成员不能移出组', /const g = groupOf\(item\)\s*\n\s*if \(g\) \{/.test(appSrc))
+    check('组边界处置灰', appSrc.includes('const canMove = (item, dir)'))
+    // 同组的项在显示时必须连续，否则会裂成两个同名框
+    check('显示时把组聚拢', appSrc.includes('const pullGroupsTogether ='))
+    check('displayItems 调用聚拢', appSrc.includes('return pullGroupsTogether(sorted)'))
+    // 二级菜单要在下一个 tick 打开，否则和"关闭"在同一帧被合并掉、点了没反应
+    check('二级菜单等下一帧', appSrc.includes('await nextTick() // 先让"关闭"生效'))
+
 
     // ===== ㉖ 此电脑为树根 =====
     console.log('㉖ 此电脑为树根')

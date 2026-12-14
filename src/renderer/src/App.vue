@@ -216,6 +216,36 @@ const deleteScheme = () => {
 // 打开 orders 目录,方便手动查看/自己放文件
 const openOrdersDir = () => window.api.ordersOpenDir()
 
+// 把同组的项拉到一起,让它们在列表里连续。
+// 为什么要这一步:组的定义是"占一个排序位置",必须连续显示成一个框。
+// 但顺序数据可能出现同组成员被别项隔开的情况 ——
+// 比如先建了组,后来又单独把组里某一项挪出去过,或者手改过 json。
+// 不聚拢的话,界面上会裂成两个同名的框,看着像出了 bug。
+//
+// 做法:保持"每个组第一次出现的位置"不变,把该组散落在后面的其他成员
+// 拉到那个位置后面。散项的相对顺序不受影响。
+const pullGroupsTogether = (sorted) => {
+  const groups = currentGroups.value
+  if (!groups.length) return sorted
+  const groupOfName = new Map()
+  for (const g of groups) for (const n of g.items) groupOfName.set(n, g)
+
+  const out = []
+  const placed = new Set() // 已经安置过的组 id
+  for (const it of sorted) {
+    const g = groupOfName.get(it.name)
+    if (!g) {
+      out.push(it)
+      continue
+    }
+    if (placed.has(g.id)) continue // 这个组的成员在前面已经统一放过了
+    // 该组所有在列表里的成员,按原有相对顺序收进来
+    for (const m of sorted) if (groupOfName.get(m.name)?.id === g.id) out.push(m)
+    placed.add(g.id)
+  }
+  return out
+}
+
 // 真正展示给列表的数组。
 // 名称模式:原样返回主进程给的顺序。
 // 自定义模式:按记下的名字顺序重排;没记过的新项(新建的文件、刚拷进来的)
@@ -227,13 +257,14 @@ const displayItems = computed(() => {
   if (order.length === 0) return list // 这个文件夹还没自定义过,就按默认顺序
   const rank = new Map()
   order.forEach((name, i) => rank.set(name, i))
-  return [...list].sort((a, b) => {
+  const sorted = [...list].sort((a, b) => {
     const ra = rank.has(a.name) ? rank.get(a.name) : Number.MAX_SAFE_INTEGER
     const rb = rank.has(b.name) ? rank.get(b.name) : Number.MAX_SAFE_INTEGER
     if (ra !== rb) return ra - rb
     // 两个都没在自定义顺序里(都是新项):保持主进程给的相对顺序
     return 0
   })
+  return pullGroupsTogether(sorted)
 })
 
 // 把当前展示顺序写进当前方案。
@@ -396,12 +427,46 @@ const ensureOrderBaseline = () => {
   syncOrderFromDisplay()
 }
 
-// 把某一项往上/下挪一格。
-// 只在自定义排序下可用 —— 名称排序的顺序是算出来的,挪了也没意义。
+// 某一项在当前位置能不能上移/下移。
+// 散项:看是不是列表头尾。
+// 组成员:还得看相邻那项是不是同组 —— 组边界就是它的边界,
+// 否则点了没反应会让人以为按钮坏了,不如直接置灰。
+const canMove = (item, dir) => {
+  const list = displayItems.value
+  const i = list.findIndex(x => x.fullPath === item.fullPath)
+  if (i < 0) return false
+  const j = i + dir
+  if (j < 0 || j >= list.length) return false
+  const g = groupOf(item)
+  if (g) return groupOf(list[j])?.id === g.id
+  return true
+}
+
+// 某一项往上/下挪一格。
 const moveItem = (item, dir) => {
   const list = [...displayItems.value]
   const i = list.findIndex(x => x.fullPath === item.fullPath)
   if (i < 0) return
+
+  // 组成员只能在组内挪。
+  // 组的含义就是"这些项占一个排序位置",一旦换到组外的项身上,
+  // 这一项就脱离了框 —— 排序数组和分组数据会对不上,
+  // 界面上看是"边框里的东西跑出去了",很难理解。
+  // 想在整体上挪位置,用组菜单里的"整组上移/下移"。
+  const g = groupOf(item)
+  if (g) {
+    const j = i + dir
+    if (j < 0 || j >= list.length) return
+    // 相邻的那一项必须也是同一组的,才允许交换
+    if (groupOf(list[j])?.id !== g.id) return
+    const tmp = list[i]
+    list[i] = list[j]
+    list[j] = tmp
+    schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: list.map(x => x.name) }
+    saveScheme()
+    return
+  }
+
   const j = i + dir
   if (j < 0 || j >= list.length) return // 已经在头/尾,不动
   const tmp = list[i]
@@ -885,9 +950,9 @@ const onItemContextMenu = (e, item) => {
   const base = [
     { key: 'open', label: item.isDirectory ? '打开' : '用默认程序打开' },
     { separator: true },
-    // 已经在第一项/最后一项时置灰,点了也没用
-    { key: 'move-up', label: '上移', disabled: !isCustom || idx <= 0 },
-    { key: 'move-down', label: '下移', disabled: !isCustom || idx === displayItems.value.length - 1 },
+    // 已经在头/尾、或者到了组边界时置灰,点了也没用
+    { key: 'move-up', label: '上移', disabled: !isCustom || !canMove(item, -1) },
+    { key: 'move-down', label: '下移', disabled: !isCustom || !canMove(item, 1) },
     { separator: true },
     { key: 'rename', label: '重命名' },
     { key: 'copy', label: '复制' },
@@ -988,10 +1053,17 @@ const onMenuSelect = (key) => {
   }
 }
 
-// 点"组「xxx」…"后弹出的二级菜单:改名 / 换色 / 整组上移下移 / 解散
-const openGroupSubMenu = () => {
+// 点"组「xxx」…"后换一份菜单内容(改名 / 换色 / 整组上移下移 / 解散)。
+// 这里不是"弹出第二层浮层",而是把当前这份菜单的条目换掉 ——
+// 少一层浮层,位置也不用重算。
+//
+// 关键:必须等下一帧再打开。onMenuSelect 开头已经把 menuShow 置 false 了,
+// 同一个 tick 里再置 true,Vue 会当作"没变过",菜单不会重新渲染,
+// 表现为点了没反应(踩过这个坑)。
+const openGroupSubMenu = async () => {
   const g = groupTarget.value
   if (!g) return
+  await nextTick() // 先让"关闭"生效
   menuItems.value = [
     { key: 'group-rename', label: '改组名…' },
     { key: 'group-color', label: '换个颜色' },
@@ -1001,7 +1073,6 @@ const openGroupSubMenu = () => {
     { separator: true },
     { key: 'group-ungroup', label: '解散这个组', danger: true }
   ]
-  // 菜单已经关了,重新打开在同一位置
   menuShow.value = true
 }
 
