@@ -2422,6 +2422,10 @@ button:disabled {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* 滚动发生在这一层：.list-row 是 overflow:hidden 的横向容器，
+     .list 本身高度和内容相等，滚轮滚不动。
+     必须有 overflow-y:auto 内容多时才能滚 */
+  overflow-y: auto;
 }
 /* 框选矩形。fixed 定位跟着鼠标走;
    pointer-events: none 必须加 —— 否则框自己会挡住 mousemove,
