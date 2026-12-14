@@ -579,9 +579,19 @@ const findFreeName = async (dir, name, existing) => {
     check('色块随输入变色', /:style="isHexColor\(formValues\[f\.key\]\) \? \{ background/.test(menuSrc))
     check('非法色值显示斜纹', menuSrc.includes('repeating-linear-gradient'))
     // 提交按钮悬停不变色
-    // 必须显式写 :hover 把颜色钉死 —— App.vue 的全局 button:hover:not(:disabled)
-    // 优先级比 .form-submit[data-v-xxx] 高一级，不写就会被覆盖成灰
-    check('提交按钮悬停保持原色', /\.form-submit:hover:not\(:disabled\)[\s\S]{0,200}background: var\(--accent\)/.test(menuSrc))
+    // 必须显式写 :hover —— App.vue 的全局 button:hover:not(:disabled)
+    // 优先级比 .form-submit[data-v-xxx] 高一级，不写就会被覆盖成灰。
+    // 但不能只是"保持原色"，要有柔和反馈，所以用 --accent-hover 而不是 --accent
+    check('提交按钮悬停有柔和反馈', /\.form-submit:hover:not\(:disabled\)[\s\S]{0,200}var\(--accent-hover\)/.test(menuSrc))
+    check('提交按钮按下有反馈', /\.form-submit:active:not\(:disabled\)[\s\S]{0,200}var\(--accent-active\)/.test(menuSrc))
+    // 反馈色用变量而不是硬编码，深浅主题各自调过
+    check('有 accent-hover 变量', appSrc.includes('--accent-hover:'))
+    check('有 accent-active 变量', appSrc.includes('--accent-active:'))
+    check('深色主题也定义了', /@media[\s\S]{0,3000}--accent-hover:/.test(appSrc))
+    // 已激活的开关按钮也能点（点一下关掉），所以也要柔和反馈
+    check('开关按钮悬停有反馈', /\.show-btn\.active:hover[\s\S]{0,120}var\(--accent-hover\)/.test(appSrc))
+    // 已激活的方案按钮点了没反应，悬停保持原样
+    check('方案按钮悬停保持原样', /\.scheme-btn\.active:hover[\s\S]{0,120}var\(--accent\)/.test(appSrc))
 
     // 校验不通过不关框
     check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))

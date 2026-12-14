@@ -332,16 +332,22 @@ onUnmounted(() => {
   font-weight: 600;
   cursor: pointer;
 }
-/* 悬停保持原样。
-   注意必须显式写出来,不能"什么都不写就指望它是蓝的":
-   App.vue 里有一条全局的 `button:hover:not(:disabled) { background: var(--bg-hover) }`,
-   它的优先级(0,2,1)比 .form-submit[data-v-xxx](0,2,0) 高一级,
-   鼠标一放上去蓝色就会被覆盖成灰。
-   这里用同等的优先级把颜色钉死。 */
+/* 悬停的柔和反馈。
+   之前用 filter: brightness(1.1) 整片提亮，蓝色会发白发飘，很扎眼。
+   现在用 --accent-hover：色相不变、亮度只抬一点点，既有"可以点"的反馈又不刺眼。
+   变量按主题各自调过（深色下亮蓝本身够亮，提白幅度更小）。
+   注意必须显式写这条规则 —— App.vue 里有一条全局的
+   `button:hover:not(:disabled) { background: var(--bg-hover) }`，
+   它的优先级(0,2,1)比 .form-submit[data-v-xxx](0,2,0) 高一级，
+   不写就会被覆盖成灰色。 */
 .form-submit:hover:not(:disabled) {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-color: var(--accent);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+/* 按下时稍微收一点，给一点物理感 */
+.form-submit:active:not(:disabled) {
+  background: var(--accent-active);
+  border-color: var(--accent-active);
 }
 .sep {
   height: 1px;

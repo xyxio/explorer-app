@@ -1765,6 +1765,11 @@ const revealPath = async path => {
   --accent: #0a6ed1;
   /* 铺在 --accent 背景上的文字色。浅色主题下强调色是深蓝,配白字 */
   --accent-text: #ffffff;
+  /* 强调色按钮悬停/按下时的底色。
+     不用 filter: brightness() 整片提亮 —— 那样蓝色会发白发飘。
+     这里只把色相往白/黑方向挪一点点:色相不变、亮度微调,反馈柔和。 */
+  --accent-hover: color-mix(in srgb, #fff 12%, #0a6ed1);
+  --accent-active: color-mix(in srgb, #000 8%, #0a6ed1);
   color-scheme: light;
 }
 
@@ -1792,6 +1797,9 @@ const revealPath = async path => {
     --accent: #4fa3f7;
     /* 深色下强调色是亮蓝,白字对比不够,改用深色字 */
     --accent-text: #0b1c2c;
+    /* 深色主题下的柔和反馈。亮蓝本身够亮,提白幅度要更小 */
+    --accent-hover: color-mix(in srgb, #fff 10%, #4fa3f7);
+    --accent-active: color-mix(in srgb, #000 10%, #4fa3f7);
     color-scheme: dark;
   }
 }
@@ -1936,6 +1944,13 @@ button:disabled {
   font-weight: 600;
   cursor: default;
 }
+/* 当前方案已经在用了,悬停保持原样 —— 光标是 default,本身就在说"点了没用"。
+   这条必须显式写:App.vue 里的全局 `button:hover:not(:disabled)` 优先级是 (0,2,1),
+   比 .scheme-btn.active[data-v-xxx] 的 (0,2,0) 高一级,不写就会被覆盖成灰色。 */
+.scheme-btn.active:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
 /* 新建方案的小方按钮 */
 .scheme-add {
   flex-shrink: 0;
@@ -1987,6 +2002,13 @@ button:disabled {
   border-color: var(--accent);
   color: var(--accent-text);
   font-weight: 600;
+}
+/* 已打开的开关还能点(点一下关掉),所以悬停要给反馈。
+   和提交按钮同一套:只叠一层淡白,色相不变、亮度微升。
+   必须显式写,否则会被全局 button:hover 覆盖成灰色。 */
+.show-btn.active:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 /* 列表容器:包住 ul 和下方空白区,框选在这一层起。
    position: relative 只是给框选矩形做参照,矩形本身是 fixed 的 */
