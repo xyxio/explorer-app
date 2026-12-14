@@ -17,13 +17,24 @@ const props = defineProps({
   items: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['select', 'close'])
+const emit = defineEmits(['select', 'close', 'form-submit'])
 
 const menuEl = ref(null)
 // 调整后的位置:防止菜单超出窗口边界
 const pos = ref({ x: 0, y: 0 })
 
 const visibleItems = computed(() => props.items)
+
+// ===== 内嵌表单 =====
+// formValues 存每个字段的当前值,key 是字段名。
+// formHint 存校验不通过时的提示,提交成功就清空。
+const formValues = ref({})
+const formHint = ref('')
+const fieldEls = {}
+
+const bindField = (key, el) => {
+  if (el) fieldEls[key] = el
+}
 
 // 菜单刚打开的时间戳。
 // 真实右键的事件顺序是 mousedown → contextmenu → (mouseup 之后还可能再来一次 mousedown)。
@@ -39,6 +50,14 @@ watch(
   async (v) => {
     if (!v) return
     openedAt.value = Date.now()
+    formHint.value = ''
+    // 菜单里有内嵌表单的话,按 fields 的 value 初始化输入框
+    const formItem = props.items.find((it) => it.form)
+    if (formItem) {
+      const init = {}
+      for (const f of formItem.form.fields) init[f.key] = f.value ?? ''
+      formValues.value = init
+    }
     // 先按原始坐标放,保证菜单至少出现在点击位置附近
     pos.value = { x: props.x, y: props.y }
     // 等两帧:第一帧把菜单插进 DOM,第二帧才有真实尺寸可量
@@ -55,12 +74,39 @@ watch(
       x: Math.min(Math.max(0, props.x), maxX),
       y: Math.min(Math.max(0, props.y), maxY)
     }
+    // 有内嵌表单就把光标放进第一个输入框并全选,省一次点击
+    if (formItem) {
+      const first = formItem.form.fields[0]
+      const el = first && fieldEls[first.key]
+      if (el) {
+        el.focus()
+        el.select()
+      }
+    }
   }
 )
 
 const onSelect = (item) => {
   if (item.separator || item.disabled) return
   emit('select', item.key)
+  emit('close')
+}
+
+// 提交内嵌表单。
+// item.form.validate 是父组件给的校验函数:返回值非空字符串表示不通过,
+// 那就在菜单里显示提示、不关闭 —— 关掉再让人重开一次太烦。
+// 校验通过就把值 emit 出去,由父组件落盘。
+const onFormSubmit = (item) => {
+  formHint.value = ''
+  const values = { ...formValues.value }
+  if (typeof item.form.validate === 'function') {
+    const msg = item.form.validate(values)
+    if (msg) {
+      formHint.value = msg
+      return
+    }
+  }
+  emit('form-submit', { key: item.key, values })
   emit('close')
 }
 
@@ -110,6 +156,27 @@ onUnmounted(() => {
   >
     <template v-for="(item, i) in visibleItems" :key="item.key || 'sep' + i">
       <div v-if="item.separator" class="sep"></div>
+      <!-- 内嵌表单:直接在菜单里放输入框 + 一个提交按钮。
+           比"点菜单项 -> 弹模态框 -> 输入 -> 确定"少两层交互,
+           改个组名这种小操作不值得开一个模态框。 -->
+      <div v-else-if="item.form" class="form">
+        <label v-for="f in item.form.fields" :key="f.key" class="field">
+          <span class="field-label" :style="f.color ? { color: f.color } : null">{{ f.label }}</span>
+          <input
+            v-model="formValues[f.key]"
+            class="field-input"
+            :ref="el => bindField(f.key, el)"
+            :placeholder="f.placeholder || ''"
+            @keydown.enter.prevent="onFormSubmit(item)"
+            @keydown.stop
+          />
+        </label>
+        <!-- 校验提示直接写在按钮上方,不跳窗 -->
+        <div v-if="formHint" class="form-hint">{{ formHint }}</div>
+        <button type="button" class="form-submit" @click="onFormSubmit(item)">
+          {{ item.form.submitText || '应用' }}
+        </button>
+      </div>
       <!-- 一行并排的切换按钮:左右各一个,当前选中的高亮 -->
       <div v-else-if="item.row" class="row">
         <button
@@ -174,6 +241,60 @@ onUnmounted(() => {
 }
 .item.danger:hover {
   background: rgba(229, 83, 75, 0.15);
+}
+/* ===== 内嵌表单 ===== */
+/* 直接在菜单里输入,不再开模态框。
+   字段竖着排,标签小字在上、输入框在下,最后一个应用按钮。 */
+.form {
+  padding: 6px 8px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.field-label {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.field-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  background: var(--bg-hover);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  /* 输入框里要能选中文字,菜单整体是 user-select: none */
+  user-select: text;
+}
+.field-input:focus {
+  border-color: var(--accent);
+}
+.form-hint {
+  color: var(--err-text);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.form-submit {
+  padding: 4px 10px;
+  background: var(--accent);
+  color: var(--accent-text);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.form-submit:hover {
+  filter: brightness(1.1);
 }
 .sep {
   height: 1px;

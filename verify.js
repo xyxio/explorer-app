@@ -325,9 +325,15 @@ const findFreeName = async (dir, name, existing) => {
 
     // ===== ⑩ 文件操作界面接线 =====
     console.log('⑩ 文件操作界面接线')
-    // 右键菜单的每个 key 都要有处理分支
+    // 右键菜单的每个 key 都要有处理分支。
+    // 注意排除内嵌表单的字段({ key: 'name', label: '组名' } 这种)——
+    // 那些是输入框名,不是菜单项,由 form-submit 统一处理
+    const formFieldKeys = new Set()
+    for (const m of appSrc.matchAll(/form: \{[\s\S]{0,600}?fields: \[([\s\S]{0,600}?)\]/g)) {
+        for (const f of m[1].matchAll(/key: '([a-z-]+)'/g)) formFieldKeys.add(f[1])
+    }
     const menuKeys = [...appSrc.matchAll(/\{ key: '([a-z-]+)'/g)].map(m => m[1])
-    const uniqKeys = [...new Set(menuKeys)]
+    const uniqKeys = [...new Set(menuKeys)].filter(k => !formFieldKeys.has(k))
     const missingHandlers = uniqKeys.filter(k => !appSrc.includes(`case '${k}'`))
     check('右键菜单每个项都有处理分支', missingHandlers.length === 0,
         missingHandlers.length ? '缺:' + missingHandlers.join(',') : `共 ${uniqKeys.length} 项`)
@@ -538,8 +544,8 @@ const findFreeName = async (dir, name, existing) => {
     check('读方案带出分组', mainSrc.includes('data.orders, groups'))
     check('有建组函数', appSrc.includes('const makeGroup ='))
     check('有解散组', appSrc.includes('const ungroup ='))
-    check('有改组名', appSrc.includes('const askGroupName ='))
-    check('有改颜色', appSrc.includes('const askGroupColor ='))
+    check('组名和颜色内嵌在菜单里', appSrc.includes("key: 'group-edit'") && appSrc.includes('submitText'))
+    check('菜单表单有校验', /validate: \(v\) =>[\s\S]{0,200}组名不能为空/.test(appSrc))
     check('有整组上移下移', appSrc.includes('const moveGroup ='))
     // 同组的项在顺序数组里必须连续，否则"共享一个排序位置"就无从谈起
     check('建组时把成员排到一起', /const rest = order\.filter\(x => !names\.includes\(x\)\)/.test(appSrc))
@@ -560,17 +566,26 @@ const findFreeName = async (dir, name, existing) => {
     // 右键菜单入口
     check('多选有归组菜单项', appSrc.includes("key: 'make-group'"))
     check('组头横幅可右键', appSrc.includes('@contextmenu.prevent="onGroupContextMenu'))
-    check('组菜单有各项处理', appSrc.includes("case 'group-rename'") && appSrc.includes("case 'group-ungroup'"))
+    check('组菜单有各项处理', appSrc.includes("case 'group-up'") && appSrc.includes("case 'group-ungroup'"))
     // 组操作只从组头横幅进，项目菜单里不再混
     check('有组头右键处理', appSrc.includes('const onGroupContextMenu ='))
     check('项目菜单没有组入口', !appSrc.includes("key: 'group-menu'"))
     // 组名和颜色都用输入框改
-    check('有改组名输入框', appSrc.includes('const askGroupName ='))
+    check('不再用弹窗改', !appSrc.includes('const askGroupName =') && !appSrc.includes('const askGroupColor ='))
     check('颜色用 16 进制', appSrc.includes('const HEX_RE ='))
-    check('颜色默认填当前值', appSrc.includes("'改这个组的颜色',"))
+    check('颜色默认填当前值', appSrc.includes("key: 'color', label: '颜色', value: group.color"))
     // 校验不通过不关框
     check('Modal 支持校验', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('validate'))
     check('校验提示显示在框内', readFileSync('src/renderer/src/Modal.vue', 'utf8').includes('class="hint"'))
+    // ContextMenu 支持内嵌表单
+    const menuSrc2 = readFileSync('src/renderer/src/ContextMenu.vue', 'utf8')
+    check('菜单支持内嵌表单', menuSrc2.includes('item.form'))
+    check('表单有输入框', menuSrc2.includes('class="field-input"'))
+    check('表单有提交按钮', menuSrc2.includes('class="form-submit"'))
+    check('表单校验不通过不关菜单', menuSrc2.includes('formHint.value = msg') && menuSrc2.includes('return'))
+    check('表单提交走单独事件', menuSrc2.includes("emit('form-submit'"))
+    check('父组件监听 form-submit', appSrc.includes('@form-submit="onMenuFormSubmit"'))
+
     // 整组上下移在边界处置灰
     check('整组移动有边界判断', appSrc.includes('const canMoveGroup ='))
 

@@ -405,39 +405,9 @@ const ungroup = (group) => {
   setGroups(currentGroups.value.filter(g => g.id !== group.id))
 }
 
-// 给组改名:弹输入框,默认填当前组名,改完立即生效
-const askGroupName = (group) => {
-  if (!group) return
-  askInput('改这个组的名字', group.name, (val) => {
-    const n = (val || '').trim()
-    if (!n) return
-    setGroups(currentGroups.value.map(g => (g.id === group.id ? { ...g, name: n } : g)))
-  })
-}
-
 // 16 进制颜色校验。接受 #rgb / #rrggbb,大小写都行
 const HEX_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 
-// 给组改颜色:弹输入框,默认填当前颜色的 16 进制,改数值就换色。
-// 不合法的值由 validate 挡在框里 —— 关掉重开太烦
-const askGroupColor = (group) => {
-  if (!group) return
-  askInput(
-    '改这个组的颜色',
-    group.color,
-    (val) => {
-      const c = (val || '').trim()
-      setGroups(currentGroups.value.map(g => (g.id === group.id ? { ...g, color: c.toLowerCase() } : g)))
-    },
-    '输入 16 进制颜色值,例如 #4a9eff 或 #4af',
-    (val) => {
-      const c = (val || '').trim()
-      if (!c) return '颜色不能为空'
-      if (!HEX_RE.test(c)) return `"${c}" 不是合法的颜色值,要写成 #4a9eff 或 #4af`
-      return null // 通过
-    }
-  )
-}
 
 // 组能不能整体上移/下移:组占的区间外面还有项就还能动
 const canMoveGroup = (group, dir) => {
@@ -1073,9 +1043,8 @@ const onMenuSelect = (key) => {
           selectedPaths.value = new Set(paths)
         }
       })
-    // 组操作:菜单项来自组头横幅的右键
-    case 'group-rename': return askGroupName(groupTarget.value)
-    case 'group-color': return askGroupColor(groupTarget.value)
+    // 组操作:菜单项来自组头横幅的右键。
+    // 改组名和改颜色走内嵌表单,由 onMenuFormSubmit 处理
     case 'group-up': return moveGroup(groupTarget.value, -1)
     case 'group-down': return moveGroup(groupTarget.value, 1)
     case 'group-ungroup': return ungroup(groupTarget.value)
@@ -1083,6 +1052,19 @@ const onMenuSelect = (key) => {
     case 'tree-collapse': return collapseAll()
     case 'tree-expand': return expandAll()
   }
+}
+
+// 菜单内嵌表单提交。目前只有"改组名+改颜色"这一个表单。
+// 菜单自己负责校验和关闭,这里只管把值落进分组数据。
+const onMenuFormSubmit = ({ key, values }) => {
+  if (key !== 'group-edit') return
+  const g = groupTarget.value
+  if (!g) return
+  const name = (values.name || '').trim()
+  const color = (values.color || '').trim().toLowerCase()
+  setGroups(
+    currentGroups.value.map((x) => (x.id === g.id ? { ...x, name, color } : x))
+  )
 }
 
 // 右键组头横幅：这个组的操作。
@@ -1095,8 +1077,24 @@ const onGroupContextMenu = (e, group) => {
   menuTarget.value = null
   menuPos.value = { x: e.clientX, y: e.clientY }
   menuItems.value = [
-    { key: 'group-rename', label: `改组名（${group.name}）…` },
-    { key: 'group-color', label: `改颜色（${group.color}）…` },
+    // 组名和颜色直接在菜单里输入,不再点开模态框 ——
+    // 改个名字这种小操作,开个弹窗再关掉太重了
+    {
+      key: 'group-edit',
+      form: {
+        submitText: '应用修改',
+        fields: [
+          { key: 'name', label: '组名', value: group.name, placeholder: '给这个组起个名字' },
+          { key: 'color', label: '颜色', value: group.color, placeholder: '#4a9eff' }
+        ],
+        validate: (v) => {
+          if (!(v.name || '').trim()) return '组名不能为空'
+          const c = (v.color || '').trim()
+          if (!HEX_RE.test(c)) return `"${c}" 不是合法的颜色值,要写成 #4a9eff 或 #4af`
+          return null
+        }
+      }
+    },
     { separator: true },
     { key: 'group-up', label: '整组上移', disabled: !canMoveGroup(group, -1) },
     { key: 'group-down', label: '整组下移', disabled: !canMoveGroup(group, 1) },
@@ -1652,6 +1650,7 @@ const revealPath = async path => {
       :y="menuPos.y"
       :items="menuItems"
       @select="onMenuSelect"
+      @form-submit="onMenuFormSubmit"
       @close="menuShow = false"
     />
 
