@@ -70,27 +70,30 @@ ipcMain.handle('read-dir',async (e,dirPath,show) =>{ // 首参数e是Electron自
             }
         }))
     ])
-    // 三类隐藏项分别按开关过滤:
-    //   1. Windows 的 Hidden 属性(attrib +H)
-    //   2. Windows 的 System 属性(attrib +S)
-    //   3. 点开头的名字(.git / .gitignore 这种跨平台约定)
+    // 三类隐藏项各自独立、互斥归类,由三个开关分别控制:
+    //   - 点文件:  名字以 . 开头(.git / .gitignore 这类跨平台约定)
+    //   - 系统文件:带 System 属性(desktop.ini、pagefile.sys 这类,
+    //              通常同时也带 Hidden —— 按系统文件归,不算"隐藏文件")
+    //   - 隐藏文件:带 Hidden 属性、但既不是点文件也不是系统文件
+    //              (也就是手动 attrib +H 的那类)
+    //   - 其余:    始终显示
     //
-    // 注意这里用的是"或":一个文件同时有 Hidden 和 System 属性时
-    // (desktop.ini、pagefile.sys、System Volume Information 都是这样),
-    // 只要打开其中任意一个开关它就显示。
-    // 用"与"的话,开了"系统"却看不到 desktop.ini,很费解 ——
-    // 用户开某个开关的意图是"我要看这一类",不是"我要看恰好只属于这一类的"。
+    // 为什么互斥而不是"或":以前是任一属性对上开关就显示,结果只开
+    // "隐藏文件"时,desktop.ini 这种系统文件也会冒出来;只开"点文件"
+    // 时,带隐藏属性的点文件又被当成两类。按唯一类别归类后,每个开关
+    // 只显示它自己那一类,不会互相带出别的类。
+    const classifyEntry = (name, rec) => {
+        if (name.startsWith('.')) return 'dot'
+        if (rec?.system === true) return 'system'
+        if (rec?.hidden === true) return 'hidden'
+        return 'normal'
+    }
     const visible = items.filter(item => {
-        const rec = hiddenNames.get(item.name)
-        const isHidden = rec?.hidden === true
-        const isSystem = rec?.system === true
-        const isDot = item.name.startsWith('.')
-        // 这条目压根不属于任何隐藏类别 => 一直显示
-        if (!isHidden && !isSystem && !isDot) return true
-        // 属于某一类 => 对应开关打开就显示
-        if (isHidden && opt.hidden) return true
-        if (isSystem && opt.system) return true
-        if (isDot && opt.dot) return true
+        const kind = classifyEntry(item.name, hiddenNames.get(item.name))
+        if (kind === 'normal') return true
+        if (kind === 'dot') return opt.dot === true
+        if (kind === 'system') return opt.system === true
+        if (kind === 'hidden') return opt.hidden === true
         return false
     })
     return visible.sort((a,b) => {

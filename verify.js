@@ -570,10 +570,17 @@ const findFreeName = async (dir, name, existing) => {
     // 主进程按三类分别过滤
     check('主进程识别 Hidden', mainSrc.includes('FileAttributes]::Hidden'))
     check('主进程识别 System', mainSrc.includes('FileAttributes]::System'))
-    // 多属性文件(desktop.ini 同时有 Hidden+System)用"或"判定：
-    // 开任意一个开关就显示，不是两个都开才显示
-    check('多属性文件用或逻辑', mainSrc.includes('if (isHidden && opt.hidden) return true') && mainSrc.includes('if (isSystem && opt.system) return true'))
-    check('不属于任何隐藏类的直接显示', mainSrc.includes('if (!isHidden && !isSystem && !isDot) return true'))
+    // 三类独立、互斥归类：点文件 > 系统文件 > 隐藏文件，各自只受自己的开关控制
+    check('有互斥归类函数', mainSrc.includes('const classifyEntry ='))
+    check('点文件按名字优先', /const classifyEntry[\s\S]{0,160}startsWith\('\.'\)\) return 'dot'/.test(mainSrc))
+    check('系统文件优先于隐藏文件', /if \(rec\?\.system === true\) return 'system'[\s\S]{0,120}if \(rec\?\.hidden === true\) return 'hidden'/.test(mainSrc))
+    check('每个开关只显示自己那类',
+      mainSrc.includes("if (kind === 'dot') return opt.dot === true") &&
+      mainSrc.includes("if (kind === 'system') return opt.system === true") &&
+      mainSrc.includes("if (kind === 'hidden') return opt.hidden === true"))
+    check('不属于任何隐藏类的直接显示', mainSrc.includes("if (kind === 'normal') return true"))
+    // 旧版"或逻辑"不应再出现（会导致开隐藏带出系统文件）
+    check('不再用旧的或逻辑', !mainSrc.includes('if (isHidden && opt.hidden) return true'))
     check('按钮文案是隐藏文件', appSrc.includes('隐藏文件'))
     check('按钮文案是系统文件', appSrc.includes('系统文件'))
     // 开关状态跟着方案存

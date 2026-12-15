@@ -1940,7 +1940,7 @@ const revealPath = async path => {
               type="button"
               class="show-btn"
               :class="{ active: showFlags.hidden }"
-              title="显示带隐藏属性（Hidden）的文件"
+              title="只显示手动添加隐藏属性（Hidden）的文件（不含系统文件和点文件）"
               @click="toggleShow('hidden')"
             >
               隐藏文件
@@ -1949,7 +1949,7 @@ const revealPath = async path => {
               type="button"
               class="show-btn"
               :class="{ active: showFlags.system }"
-              title="显示带系统属性（System）的文件,如 desktop.ini"
+              title="只显示带系统属性（System）的文件,如 desktop.ini;它们通常同时带隐藏属性"
               @click="toggleShow('system')"
             >
               系统文件
@@ -1958,7 +1958,7 @@ const revealPath = async path => {
               type="button"
               class="show-btn"
               :class="{ active: showFlags.dot }"
-              title="显示以点开头的文件,如 .gitignore"
+              title="只显示以点开头的文件,如 .gitignore、.git"
               @click="toggleShow('dot')"
             >
               点文件
