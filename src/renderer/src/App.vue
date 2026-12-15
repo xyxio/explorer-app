@@ -51,6 +51,8 @@ const explainError = (e, path) => {
 // 全局生效而不是按文件夹记:用户想"我现在要看看隐藏的东西",
 // 这个意图和具体在哪个目录没关系。
 const showFlags = ref({ hidden: false, system: false, dot: false })
+// "修改时间"列的显示方式:绝对时间(2026-12-16 00:40)或 GitHub 风格的相对时间(3 天前)
+const timeMode = ref('absolute') // 'absolute' | 'relative'
 
 // 统一的"带错误处理的读目录",失败时返回 null 并设置错误条
 const readDirSafe = async path => {
@@ -99,6 +101,8 @@ const schemeList = ref([]) // 所有可用方案名
 const schemeName = ref('默认') // 当前用的方案名
 const schemeOrders = ref({}) // 当前方案的 { 文件夹路径: [名字...] }
 const schemeGroups = ref({}) // 当前方案的 { 文件夹路径: [{id,name,color,items}] }
+// 文件夹备注:{ 文件夹完整路径: 备注文字 }。独立于排序方案,切换方案后备注还在
+const notes = ref({})
 
 // 当前文件夹的自定义顺序数组(没有就是空数组)
 const currentOrder = computed(() => schemeOrders.value[currentPath.value] || [])
@@ -123,7 +127,7 @@ const saveScheme = async () => {
     // 同 newScheme:响应式代理不能直接过 IPC,先转成普通对象
     const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
     const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-    const show = { ...showFlags.value }
+    const show = { ...showFlags.value, timeMode: timeMode.value }
     await window.api.ordersWrite(schemeName.value, orders, groups, show)
   } catch (e) {
     errorMsg.value = `保存排序失败:${explainError(e)}`
@@ -138,6 +142,7 @@ const loadScheme = async (name) => {
       // 文件不在了(被手动删了/改名了)。当成空方案,不报错
       schemeOrders.value = {}
       schemeGroups.value = {}
+      timeMode.value = 'absolute'
     } else {
       // 防御:值必须是字符串数组
       const clean = {}
@@ -167,6 +172,8 @@ const loadScheme = async (name) => {
         system: sh.system === true,
         dot: sh.dot === true
       }
+      // 时间显示方式也随方案存(老方案没有这个字段 → 绝对时间)
+      timeMode.value = sh.timeMode === 'relative' ? 'relative' : 'absolute'
     }
     schemeName.value = name
   } catch (e) {
@@ -174,6 +181,7 @@ const loadScheme = async (name) => {
     schemeOrders.value = {}
     schemeGroups.value = {}
     showFlags.value = { hidden: false, system: false, dot: false }
+    timeMode.value = 'absolute'
     schemeName.value = name
   }
 }
@@ -196,6 +204,55 @@ const refreshSchemes = async (prefer) => {
   } catch (e) {
     errorMsg.value = `读取排序方案列表失败:${explainError(e)}`
   }
+}
+
+// ===== 文件夹备注 =====
+// 备注存在程序目录的 notes.json(和排序方案分开),切换方案后备注仍然在。
+const loadNotes = async () => {
+  try {
+    const raw = await window.api.notesRead()
+    const clean = {}
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof k === 'string' && k && typeof v === 'string' && v.trim()) clean[k] = v.trim()
+      }
+    }
+    notes.value = clean
+  } catch (e) {
+    errorMsg.value = explainOpError(e, '读取备注')
+  }
+}
+
+// 保存整张备注表:写成功才更新内存,写失败保留旧值并提示
+const saveNotes = async (next) => {
+  try {
+    await window.api.notesWrite(next)
+    notes.value = next
+    errorMsg.value = ''
+    return true
+  } catch (e) {
+    errorMsg.value = explainOpError(e, '保存备注')
+    return false
+  }
+}
+
+// 某个文件夹的备注(没有就空串)
+const noteOf = item => (item && typeof item.fullPath === 'string' ? notes.value[item.fullPath] || '' : '')
+
+// 右键文件夹 -> 备注:弹输入框,留空保存 = 清除备注
+const editNote = item => {
+  if (!item || !item.isDirectory) return
+  const old = noteOf(item)
+  askInput('文件夹备注', old, async (value) => {
+    const text = (value || '').trim()
+    const next = { ...notes.value }
+    if (text) next[item.fullPath] = text
+    else delete next[item.fullPath]
+    await saveNotes(next)
+  }, `备注会显示在「${item.name}」的名字旁边（留空保存可清除）`, (value) => {
+    if ((value || '').trim().length > 500) return '备注最多 500 个字'
+    return null
+  })
 }
 
 // 切换方案。排序方式恒为自定义,所以这里只换数据。
@@ -223,7 +280,7 @@ const newScheme = () => {
       // 直接塞进 IPC 会在结构化克隆那一步失败(代理对象不能跨进程传)。
       const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
       const gplain = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-      await window.api.ordersWrite(n, plain, gplain, { ...showFlags.value })
+      await window.api.ordersWrite(n, plain, gplain, { ...showFlags.value, timeMode: timeMode.value })
       await refreshSchemes(n)
     } catch (e) {
       errorMsg.value = `新建方案失败:${explainError(e)}`
@@ -298,7 +355,7 @@ const renameScheme = async (oldName, newName) => {
   try {
     const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
     const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-    await window.api.ordersWrite(newName, orders, groups, { ...showFlags.value })
+    await window.api.ordersWrite(newName, orders, groups, { ...showFlags.value, timeMode: timeMode.value })
     await window.api.ordersDelete(oldName)
     await refreshSchemes(newName)
     await loadDir()
@@ -1077,12 +1134,15 @@ onMounted(() => {
   // 排列模式的拖拽也挂 window:拖出列表区域(甚至拖出窗口)时仍然要跟手
   window.addEventListener('mousemove', onArrangeMove, true)
   window.addEventListener('mouseup', onArrangeUp, true)
+  // 相对时间每 30 秒刷新一次(只影响显示,不做 IO)
+  clockTimer = setInterval(() => { nowTick.value = Date.now() }, 30000)
 })
 onUnmounted(() => {
   window.removeEventListener('mousemove', onWindowMouseMove, true)
   window.removeEventListener('mouseup', onWindowMouseUp, true)
   window.removeEventListener('mousemove', onArrangeMove, true)
   window.removeEventListener('mouseup', onArrangeUp, true)
+  if (clockTimer) { clearInterval(clockTimer); clockTimer = null }
 })
 
 // 框选矩形的样式(位置和大小),直接绑到 style 上
@@ -1115,12 +1175,61 @@ const formatSize = bytes => {
   return (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ' + units[i]
 }
 
-// 时间戳 => '2026-12-13 15:20'
-const formatTime = ms => {
+// 绝对时间:'2026-12-13 15:20'
+const formatTimeAbsolute = ms => {
   if (!ms) return '-'
   const d = new Date(ms)
   const p = n => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+// 相对时间(GitHub 风格):刚刚 / N 分钟前 / N 小时前 / N 天前 / N 个月前 / N 年前。
+// nowTick 每 30 秒推一次:模板里调用时会依赖它,时间文字能自动更新,
+// 不会停在上次渲染时的"3 分钟前"。
+const nowTick = ref(Date.now())
+let clockTimer = null
+const formatTimeRelative = ms => {
+  if (!ms) return '-'
+  const diff = Math.max(0, nowTick.value - ms)
+  const sec = Math.floor(diff / 1000)
+  if (sec < 60) return '刚刚'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟前`
+  const hour = Math.floor(min / 60)
+  if (hour < 24) return `${hour} 小时前`
+  const day = Math.floor(hour / 24)
+  if (day < 30) return `${day} 天前`
+  const month = Math.floor(day / 30)
+  if (month < 12) return `${month} 个月前`
+  return `${Math.floor(day / 365)} 年前`
+}
+
+// 按当前模式格式化修改时间(模板里只调这一个)
+const formatTime = ms => {
+  if (!ms) return '-'
+  return timeMode.value === 'relative' ? formatTimeRelative(ms) : formatTimeAbsolute(ms)
+}
+
+// 切换修改时间显示方式;随方案一起存
+const setTimeMode = (mode) => {
+  const next = mode === 'relative' ? 'relative' : 'absolute'
+  if (timeMode.value === next) return
+  timeMode.value = next
+  saveScheme()
+}
+
+// 右键/点击"修改时间"列头:切换绝对/相对时间
+const onTimeModeContextMenu = (e) => {
+  e.preventDefault()
+  e.stopPropagation()
+  menuTarget.value = null
+  groupTarget.value = null
+  menuPos.value = { x: e.clientX, y: e.clientY }
+  menuItems.value = [
+    { key: 'time-absolute', label: timeMode.value === 'absolute' ? '绝对修改时间（当前）' : '绝对修改时间' },
+    { key: 'time-relative', label: timeMode.value === 'relative' ? '相对修改时间（当前）' : '相对修改时间' }
+  ]
+  menuShow.value = true
 }
 
 // 列表里某个图标槽位该用什么。
@@ -1390,6 +1499,10 @@ const onItemContextMenu = (e, item) => {
   if (!isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {
     base.push({ key: 'toggle-hidden', label: item.hidden ? '取消隐藏(移除隐藏属性)' : '隐藏(添加隐藏属性)' })
   }
+  // 文件夹可以加备注(GitHub 仓库描述那样跟在名字后面)
+  if (item.isDirectory && !isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {
+    base.push({ key: 'note-edit', label: noteOf(item) ? '修改备注…' : '添加备注…' })
+  }
   // 是组成员 -> 给"移出分组";不是组成员且有别的组 -> 给"加入分组"
   if (ownGroup) {
     base.push({ separator: true }, { key: 'remove-from-group', label: `移出分组「${ownGroup.name}」` })
@@ -1451,6 +1564,9 @@ const onMenuSelect = (key) => {
     case 'cut': return setClipboard([item.fullPath], 'move')
     case 'trash': return askTrash([item.fullPath], item.name)
     // 切换隐藏属性(Hidden)
+    case 'note-edit': return editNote(item)
+    case 'time-absolute': return setTimeMode('absolute')
+    case 'time-relative': return setTimeMode('relative')
     case 'toggle-hidden': return toggleHidden([item.fullPath], !item.hidden)
     case 'toggle-hidden-many': {
       const actionable = selectedItems.value.filter(x => !isDrivePath(x.fullPath) && !isComputer(x.fullPath))
@@ -1704,6 +1820,15 @@ const commitRename = async () => {
   if (!item || newName === item.name) return
   const ok = await runOp('重命名', () => window.api.rename(item.fullPath, newName))
   if (!ok) return
+  // 文件夹改名后备注的 key(完整路径)要跟着换,否则备注就丢了
+  const oldNote = notes.value[item.fullPath]
+  if (oldNote) {
+    const newPath = item.fullPath.slice(0, item.fullPath.length - item.name.length) + newName
+    const nextNotes = { ...notes.value }
+    delete nextNotes[item.fullPath]
+    nextNotes[newPath] = oldNote
+    await saveNotes(nextNotes)
+  }
   // 排序方案和分组都按"名字"记录。不改方案的话,改名后的项会被当成
   // 新项追加到列表末尾,还会掉出原来的组 —— 所以旧名字要同步替换。
   const p = currentPath.value
@@ -1904,6 +2029,7 @@ onMounted(async () => {
   // 先把排序方案读进来。放在读目录之前:displayItems 要依赖 currentOrder 才能排对,
   // 反过来的话会先按名称显示一下再跳成自定义顺序,视觉上闪一下。
   await refreshSchemes()
+  await loadNotes()
   try {
     isAdmin.value = await window.api.isElevated()
   } catch {
@@ -2144,7 +2270,13 @@ const revealPath = async path => {
             <li v-if="displayItems.length" class="col-head" @contextmenu.prevent="onBlankContextMenu">
               <span class="col-name">名称</span>
               <span class="col-size">大小</span>
-              <span class="col-time">修改时间</span>
+              <button
+                type="button"
+                class="col-time time-toggle"
+                :title="timeMode === 'relative' ? '当前显示:相对修改时间（右键或点击切换）' : '当前显示:绝对修改时间（右键或点击切换）'"
+                @click.stop="onTimeModeContextMenu($event)"
+                @contextmenu.stop.prevent="onTimeModeContextMenu($event)"
+              >{{ timeMode === 'relative' ? '修改时间（相对）' : '修改时间' }}</button>
               <span class="col-handle-gap" aria-hidden="true"></span>
             </li>
             <!-- data-path 给框选用:框选时遍历这些 li 量位置。
@@ -2222,9 +2354,14 @@ const revealPath = async path => {
                         @blur="commitRename"
                       />
                       <span v-else class="name-text">{{ item.name }}</span>
+                      <span
+                        v-if="renamingPath !== item.fullPath && noteOf(item)"
+                        class="item-note"
+                        :title="noteOf(item)"
+                      >{{ noteOf(item) }}</span>
                     </span>
                     <span class="col-size">{{ sizeLabel(item) }}</span>
-                    <span class="col-time">{{ formatTime(item.mtime) }}</span>
+                    <span class="col-time" :title="timeMode === 'relative' ? formatTimeAbsolute(item.mtime) : ''">{{ formatTime(item.mtime) }}</span>
                     <!-- 拖拽手柄放在整行最右端(修改时间后面),不占名称列宽度 -->
                     <span
                       class="drag-handle"
@@ -2280,9 +2417,14 @@ const revealPath = async path => {
                     @blur="commitRename"
                   />
                   <span v-else class="name-text">{{ block.item.name }}</span>
+                  <span
+                    v-if="renamingPath !== block.item.fullPath && noteOf(block.item)"
+                    class="item-note"
+                    :title="noteOf(block.item)"
+                  >{{ noteOf(block.item) }}</span>
                 </span>
                 <span class="col-size">{{ sizeLabel(block.item) }}</span>
-                <span class="col-time">{{ formatTime(block.item.mtime) }}</span>
+                <span class="col-time" :title="timeMode === 'relative' ? formatTimeAbsolute(block.item.mtime) : ''">{{ formatTime(block.item.mtime) }}</span>
                 <!-- 拖拽手柄放在整行最右端(修改时间后面),不占名称列宽度 -->
                 <span
                   class="drag-handle"
@@ -2308,6 +2450,7 @@ const revealPath = async path => {
               {{ previewLoading ? '…' : previewError ? '' : previewItems.length + ' 项' }}
             </span>
           </div>
+          <div v-if="noteOf(previewTarget)" class="preview-note" :title="noteOf(previewTarget)">{{ noteOf(previewTarget) }}</div>
           <div v-if="previewLoading" class="preview-tip">读取中…</div>
           <div v-else-if="previewError" class="preview-tip">{{ previewError }}</div>
           <div v-else-if="previewItems.length === 0" class="preview-tip">文件夹是空的</div>
@@ -2914,6 +3057,17 @@ button:disabled {
   flex-shrink: 0;
   margin-left: auto;
 }
+/* 预览栏里显示的文件夹备注(同样单行省略) */
+.preview-note {
+  padding: 4px 8px 0;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .preview-tip {
   padding: 10px 8px;
   font-size: 12px;
@@ -3130,6 +3284,17 @@ button:disabled {
   white-space: nowrap;
   min-width: 0;
 }
+/* 文件夹备注:像 GitHub 仓库描述那样跟在名字后面,浅灰、单行、超长省略 */
+.file-list .item-note {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .file-list .col-size {
   color: var(--text-dim);
   font-size: 12px;
@@ -3140,6 +3305,21 @@ button:disabled {
   color: var(--text-dim);
   font-size: 12px;
   white-space: nowrap;
+}
+/* "修改时间"表头是可点击/可右键的按钮:切换绝对时间 / 相对时间 */
+.file-list .time-toggle {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.file-list .time-toggle:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
 }
 /* 列头不可点、不参与选中 */
 .file-list li.col-head {

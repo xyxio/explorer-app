@@ -31,6 +31,9 @@ contextBridge.exposeInMainWorld('api',{
     rename: (oldPath, newName) => ipcRenderer.invoke('rename', oldPath, newName),
     // 删除到回收站(可恢复)
     trash: (targetPath) => ipcRenderer.invoke('trash', targetPath),
+    // 文件夹备注:读/写整张 { 文件夹完整路径: 备注文字 } 表
+    notesRead: () => ipcRenderer.invoke('notes-read'),
+    notesWrite: (notes) => ipcRenderer.invoke('notes-write', notes),
     // 复制/移动。sources 是路径数组, destDir 是目标目录
     // mode: 'copy' | 'move'    onConflict: 'skip' | 'overwrite' | 'rename'
     transfer: (sources, destDir, mode, onConflict) =>

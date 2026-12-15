@@ -546,7 +546,7 @@ const findFreeName = async (dir, name, existing) => {
     check('至少保留一套方案', appSrc.includes('至少要保留一套排序方案'))
     // 新建方案要把当前排序复制过去当起点。
     // 注意要深拷贝：schemeOrders 是 Vue 响应式代理，直接过 IPC 会克隆失败
-    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain, \{ \.\.\.showFlags\.value \}\)/.test(appSrc))
+    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain, \{ \.\.\.showFlags\.value, timeMode: timeMode\.value \}\)/.test(appSrc))
     check('过 IPC 前先深拷贝', appSrc.includes('JSON.parse(JSON.stringify(schemeOrders.value'))
     // 一个方案都没有时自动建"默认"，免得界面空白
     check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {}, {}, {})"))
@@ -933,6 +933,49 @@ const findFreeName = async (dir, name, existing) => {
     check('多选时出批量菜单', appSrc.includes('if (picked.length > 1)'))
     // 右键已在选区内的项要保留整个选区，不能缩成一个
     check('右键保留已有选区', appSrc.includes('if (!selectedPaths.value.has(item.fullPath))'))
+
+    // ===== ㉛ 文件夹备注 =====
+    console.log('㉛ 文件夹备注')
+    check('notes 状态存在', appSrc.includes('const notes = ref({})'))
+    check('有备注读取函数', appSrc.includes('const loadNotes = async'))
+    check('有备注保存函数', appSrc.includes('const saveNotes = async'))
+    check('有备注取值函数', appSrc.includes('const noteOf ='))
+    check('有编辑备注函数', appSrc.includes('const editNote ='))
+    check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注…'") && appSrc.includes("'修改备注…'"))
+    check('备注菜单只给文件夹', appSrc.includes('if (item.isDirectory && !isDrivePath(item.fullPath) && !isComputer(item.fullPath))'))
+    check('备注有处理分支', appSrc.includes("case 'note-edit': return editNote(item)"))
+    check('初始化读取备注', appSrc.includes('await loadNotes()'))
+    check('列表渲染备注', appSrc.includes('class="item-note"'))
+    check('预览栏显示备注', appSrc.includes('class="preview-note"'))
+    check('备注超长省略样式', /\.item-note \{[\s\S]{0,300}text-overflow: ellipsis/.test(appSrc))
+    check('备注悬停显示全文', /class="item-note"[\s\S]{0,80}:title="noteOf\(/.test(appSrc))
+    check('备注长度有上限', appSrc.includes('备注最多 500 个字') && mainSrc.includes('NOTE_MAX_LEN = 500'))
+    check('改名迁移备注 key', appSrc.includes('nextNotes[newPath] = oldNote'))
+    // 主进程备注存储
+    check('有 notes-read 通道', mainSrc.includes("ipcMain.handle('notes-read'"))
+    check('有 notes-write 通道', mainSrc.includes("ipcMain.handle('notes-write'"))
+    check('备注存 notes.json', mainSrc.includes("join(PROGRAM_DIR, 'notes.json')"))
+    check('备注写临时文件再改名', mainSrc.includes("const tmp = NOTES_FILE + '.tmp'") && mainSrc.includes('rename(tmp, NOTES_FILE)'))
+    check('preload 暴露备注 API', preloadSrc.includes('notesRead') && preloadSrc.includes('notesWrite'))
+
+    // ===== ㉜ 修改时间绝对/相对切换 =====
+    console.log('㉜ 修改时间绝对/相对')
+    check('有时间模式状态', appSrc.includes("const timeMode = ref('absolute')"))
+    check('有绝对时间格式化', appSrc.includes('const formatTimeAbsolute ='))
+    check('有相对时间格式化', appSrc.includes('const formatTimeRelative ='))
+    check('相对时间有刚刚', appSrc.includes("return '刚刚'"))
+    check('相对时间有分钟/小时/天/月/年', appSrc.includes('分钟前') && appSrc.includes('小时前') && appSrc.includes('天前') && appSrc.includes('个月前') && appSrc.includes('年前'))
+    check('相对时间定时刷新', appSrc.includes('clockTimer = setInterval') && appSrc.includes('clearInterval(clockTimer)'))
+    check('修改时间可切换函数', appSrc.includes('const setTimeMode ='))
+    check('列头时间菜单', appSrc.includes('const onTimeModeContextMenu ='))
+    check('列头时间按钮绑定', appSrc.includes('class="col-time time-toggle"') && appSrc.includes('@contextmenu.stop.prevent="onTimeModeContextMenu($event)"'))
+    check('列头时间按钮也可左键', appSrc.includes('@click.stop="onTimeModeContextMenu($event)"'))
+    check('菜单项有绝对/相对', appSrc.includes("'绝对修改时间（当前）'") && appSrc.includes("'相对修改时间（当前）'"))
+    check('菜单分支有时间切换', appSrc.includes("case 'time-absolute': return setTimeMode('absolute')") && appSrc.includes("case 'time-relative': return setTimeMode('relative')"))
+    check('相对模式悬停显示绝对时间', appSrc.includes("timeMode === 'relative' ? formatTimeAbsolute(item.mtime) : ''"))
+    check('时间模式随方案保存', appSrc.includes('timeMode: timeMode.value'))
+    check('方案读取时间模式', appSrc.includes("timeMode.value = sh.timeMode === 'relative' ? 'relative' : 'absolute'"))
+    check('时间按钮有样式', /\.file-list \.time-toggle \{/.test(appSrc))
 
     // ===== ⑲ 窗口标题 =====
     console.log('⑲ 窗口标题')

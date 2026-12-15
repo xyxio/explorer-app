@@ -752,3 +752,46 @@ ipcMain.handle('orders-open-dir', async () => {
     await ensureOrdersDir()
     await shell.openPath(ORDERS_DIR)
 })
+
+// ===== 文件夹备注 =====
+// 备注放在程序目录的 notes.json 里(不能放 orders/ 下:orders 里每个 *.json
+// 都会被当成一套排序方案)。key 是文件夹完整路径,value 是备注文字。
+// 独立于排序方案 —— 切换方案后文件夹备注应该还在。
+const NOTES_FILE = join(PROGRAM_DIR, 'notes.json')
+const NOTE_MAX_LEN = 500
+
+// 读备注。文件不存在/坏了都返回空对象,不让应用崩
+ipcMain.handle('notes-read', async () => {
+    try {
+        const raw = await readFile(NOTES_FILE, 'utf8')
+        const data = JSON.parse(raw)
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
+        const out = {}
+        for (const [k, v] of Object.entries(data)) {
+            if (typeof k === 'string' && k && typeof v === 'string' && v.trim()) out[k] = v.trim()
+        }
+        return out
+    } catch {
+        return {}
+    }
+})
+
+// 写备注。写临时文件再改名,避免写一半留下坏 json
+ipcMain.handle('notes-write', async (e, notes) => {
+    if (!notes || typeof notes !== 'object' || Array.isArray(notes)) {
+        throw new Error('EINVAL: 备注数据无效')
+    }
+    const clean = {}
+    for (const [k, v] of Object.entries(notes)) {
+        if (typeof k !== 'string' || !k) throw new Error('EINVAL: 备注路径无效')
+        if (typeof v !== 'string') throw new Error('EINVAL: 备注内容必须是文本')
+        const text = v.trim()
+        if (!text) continue
+        if (text.length > NOTE_MAX_LEN) throw new Error('EINVAL: 备注最多 ' + NOTE_MAX_LEN + ' 个字')
+        clean[k] = text
+    }
+    const tmp = NOTES_FILE + '.tmp'
+    await writeFile(tmp, JSON.stringify(clean, null, 2), 'utf8')
+    await rename(tmp, NOTES_FILE)
+    return true
+})
