@@ -753,6 +753,10 @@ const findFreeName = async (dir, name, existing) => {
     check('不再需要 computerChildrenOf', !appSrc.includes('computerChildrenOf'))
     check('此电脑不进文件系统', appSrc.includes('if (isComputer(path)) {'))
     check('点此电脑列出盘符', /isComputer\(currentPath\.value\)[\s\S]{0,300}drives\.value\.map/.test(appSrc))
+    // 启动默认停在"此电脑",不再固定进 DSH 目录;命令行带路径时仍打开该路径
+    check('默认目录为此电脑', appSrc.includes('const currentPath = ref(COMPUTER)'))
+    check('无启动路径时加载此电脑', appSrc.includes('loadDir(startup || COMPUTER)'))
+    check('D:\\\\DSH 不再作默认', !appSrc.includes("currentPath = ref('D:\\\\DSH')"))
     check('地址栏显示此电脑', appSrc.includes("return [{ label: '此电脑', path: COMPUTER }]"))
     check('盘符根上一级是此电脑', /if \(isRoot\(\)\) \{[\s\S]{0,80}loadDir\(COMPUTER\)/.test(appSrc))
     check('启动不再展开虚拟根', !appSrc.includes('await toggleNode(COMPUTER)'))

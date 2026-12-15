@@ -4,8 +4,16 @@ import TreeNode from './TreeNode.vue' // 目录树节点组件
 import Modal from './Modal.vue' // 通用模态框(替代原生 prompt/confirm,深色下不割裂)
 import ContextMenu from './ContextMenu.vue' // 右键菜单
 
+// "此电脑"是个虚拟目录,没有真实路径。
+// 用一个不可能出现在文件系统里的标记当它的路径,判断时认这个标记。
+// 界面上的表现:点它 -> 右侧列表列出所有盘符,双击盘符进去。
+const COMPUTER = '::computer'
+const isComputer = (p) => p === COMPUTER
+
 const items = ref([]) // 文件列表数组(readDir会读取文件夹下所有文件,用.name得到名字后V-for构造列表)
-const currentPath = ref('D:\\DSH') // 当前路径
+// 默认停在"此电脑"(盘符列表)。启动时如果命令行带了路径(右键用资源管理器打开),
+// onMounted 里会用那个路径覆盖它 —— 见 loadDir(startup || COMPUTER)
+const currentPath = ref(COMPUTER) // 当前路径
 // 选中的项。用 Set 而不是数组:框选时每一帧都要判断"这一项选没选中",
 // Set 的 has 是 O(1),数组的 includes 是 O(n),几十项框选会明显卡顿。
 // 用 fullPath 而不是 name 做键,重名文件也不会串。
@@ -66,12 +74,6 @@ const toggleShow = async (kind) => {
   treeOf.value = {}
   await loadDir()
 }
-
-// "此电脑"是个虚拟目录,没有真实路径。
-// 用一个不可能出现在文件系统里的标记当它的路径,判断时认这个标记。
-// 界面上的表现:点它 -> 右侧列表列出所有盘符,双击盘符进去。
-const COMPUTER = '::computer'
-const isComputer = (p) => p === COMPUTER
 
 // ===== 排序 =====
 // 排序方式现在只有 'custom' 一种 —— 自定义排序是这个应用的立身之本,
@@ -1723,8 +1725,8 @@ onMounted(async () => {
   } catch {
     // 拿不到就当没带路径,用默认目录
   }
-  // 盘符直接平铺在树顶层,不需要额外展开动作
-  loadDir(startup || undefined)
+  // 没有启动路径时停在本机盘符列表("此电脑"),不再固定进 DSH 目录
+  loadDir(startup || COMPUTER)
 })
 
 // 让树自动展开到指定路径(当前路径在树里要能看到),逐级往下补子项
