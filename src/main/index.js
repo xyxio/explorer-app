@@ -70,6 +70,12 @@ ipcMain.handle('read-dir',async (e,dirPath,show) =>{ // 首参数e是Electron自
             }
         }))
     ])
+    // 把 Hidden/System 标志挂到条目上:右键菜单要按它决定显示"隐藏"还是"取消隐藏"
+    for (const item of items) {
+        const rec = hiddenNames.get(item.name)
+        item.hidden = rec?.hidden === true
+        item.system = rec?.system === true
+    }
     // 三类隐藏项各自独立、互斥归类,由三个开关分别控制:
     //   - 点文件:  名字以 . 开头(.git / .gitignore 这类跨平台约定)
     //   - 系统文件:带 System 属性(desktop.ini、pagefile.sys 这类,通常
@@ -407,6 +413,49 @@ ipcMain.handle('startup-trash', async () => {
     } catch {}
     try { await rm(file, { force: true }) } catch {}
     return list
+})
+
+// 修改一组文件/文件夹的 Hidden 属性(右键"隐藏/取消隐藏"用)。
+// 用 .NET 的 GetAttributes/SetAttributes 保留其它属性位(只动 Hidden 位);
+// 不用 attrib.exe:中文路径/特殊字符在命令行里更容易出问题,用临时 JSON 传列表最稳。
+ipcMain.handle('set-hidden', async (e, paths, hidden) => {
+    if (!Array.isArray(paths) || paths.length === 0) {
+        throw new Error('EINVAL: 没有要修改的项')
+    }
+    if (paths.some(p => typeof p !== 'string' || !p)) {
+        throw new Error('EINVAL: 路径无效')
+    }
+    if (paths.some(p => /^[A-Za-z]:[\\/]?$/.test(p) || p === '::computer')) {
+        throw new Error('EINVAL: 不能修改盘符的隐藏属性')
+    }
+    const file = join(app.getPath('temp'), `explorer-set-hidden-${process.pid}-${Date.now()}.json`)
+    await writeFile(file, JSON.stringify(paths), 'utf8')
+    const ps = [
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+        '$ErrorActionPreference = "Stop"',
+        '$list = Get-Content -LiteralPath $env:EXPLORER_ATTR_FILE -Raw -Encoding UTF8 | ConvertFrom-Json',
+        '$hide = $env:EXPLORER_ATTR_HIDDEN -eq "1"',
+        '$flag = [int][System.IO.FileAttributes]::Hidden',
+        'foreach ($p in $list) {',
+        '  $a = [int][System.IO.File]::GetAttributes($p)',
+        '  if ($hide) { $n = $a -bor $flag } else { $n = $a -band (-bnot $flag) }',
+        '  [System.IO.File]::SetAttributes($p, [System.IO.FileAttributes]$n)',
+        '}'
+    ].join('\n')
+    try {
+        await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+            env: { ...process.env, EXPLORER_ATTR_FILE: file, EXPLORER_ATTR_HIDDEN: hidden ? '1' : '0' },
+            windowsHide: true,
+            encoding: 'utf8',
+            timeout: 20000
+        })
+    } catch (err) {
+        const detail = String(err?.stderr || err?.message || err || '').trim().slice(0, 160)
+        throw new Error('EINVAL: 修改隐藏属性失败' + (detail ? '(' + detail + ')' : ''))
+    } finally {
+        try { await rm(file, { force: true }) } catch {}
+    }
+    return true
 })
 
 // ==================== 文件操作 ====================

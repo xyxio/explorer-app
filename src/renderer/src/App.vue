@@ -1244,10 +1244,17 @@ const onItemContextMenu = (e, item) => {
     if (groups.length > 0) {
       items.push({ key: 'add-to-group', label: `把选中的 ${n} 项加入分组…` })
     }
+    // 盘符/此电脑不能改隐藏属性;其余选中项可批量隐藏/取消隐藏
+    const actionable = picked.filter(x => !isDrivePath(x.fullPath) && !isComputer(x.fullPath))
+    const allHidden = actionable.length > 0 && actionable.every(x => x.hidden)
+    const toggleItem = actionable.length
+      ? [{ key: 'toggle-hidden-many', label: allHidden ? `取消隐藏这 ${actionable.length} 项(移除隐藏属性)` : `隐藏这 ${actionable.length} 项(添加隐藏属性)` }]
+      : []
     items.push(
       { separator: true },
       { key: 'copy-many', label: `复制这 ${n} 项` },
       { key: 'cut-many', label: `剪切这 ${n} 项` },
+      ...toggleItem,
       { separator: true },
       { key: 'trash-many', label: `删除这 ${n} 项(到回收站)`, danger: true }
     )
@@ -1268,6 +1275,10 @@ const onItemContextMenu = (e, item) => {
     { key: 'copy', label: '复制' },
     { key: 'cut', label: '剪切' }
   ]
+  // 盘符和"此电脑"没有可改的隐藏属性;普通文件/文件夹给"隐藏/取消隐藏"
+  if (!isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {
+    base.push({ key: 'toggle-hidden', label: item.hidden ? '取消隐藏(移除隐藏属性)' : '隐藏(添加隐藏属性)' })
+  }
   // 是组成员 -> 给"移出分组";不是组成员且有别的组 -> 给"加入分组"
   if (ownGroup) {
     base.push({ separator: true }, { key: 'remove-from-group', label: `移出分组「${ownGroup.name}」` })
@@ -1328,6 +1339,14 @@ const onMenuSelect = (key) => {
     case 'copy': return setClipboard([item.fullPath], 'copy')
     case 'cut': return setClipboard([item.fullPath], 'move')
     case 'trash': return askTrash([item.fullPath], item.name)
+    // 切换隐藏属性(Hidden)
+    case 'toggle-hidden': return toggleHidden([item.fullPath], !item.hidden)
+    case 'toggle-hidden-many': {
+      const actionable = selectedItems.value.filter(x => !isDrivePath(x.fullPath) && !isComputer(x.fullPath))
+      if (!actionable.length) return
+      const allHidden = actionable.every(x => x.hidden)
+      return toggleHidden(actionable.map(x => x.fullPath), !allHidden)
+    }
     // 批量操作:作用范围是当前选中的全部项
     case 'copy-many': return setClipboard(selectedItems.value.map(x => x.fullPath), 'copy')
     case 'cut-many': return setClipboard(selectedItems.value.map(x => x.fullPath), 'move')
@@ -1640,6 +1659,21 @@ const doTrash = async (paths, displayName) => {
       }
     }
   }
+}
+
+// 切换隐藏属性(右键"隐藏/取消隐藏")。
+// 隐藏后把选中清掉:如果隐藏开关没开,这一项会立刻从列表消失,
+// 保留选中会变成"看不见却还选着"的怪状态。
+const toggleHidden = async (paths, hide) => {
+  const ok = await runOp(hide ? '隐藏' : '取消隐藏', () => window.api.setHidden(paths, hide))
+  if (!ok) return
+  if (hide) {
+    const next = new Set(selectedPaths.value)
+    for (const p of paths) next.delete(p)
+    selectedPaths.value = next
+    if (paths.includes(lastClickedPath.value)) lastClickedPath.value = ''
+  }
+  await refreshAfterChange()
 }
 
 // 粘贴

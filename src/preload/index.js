@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('api',{
         ipcRenderer.invoke('transfer', sources, destDir, mode, onConflict),
     // 判断路径是否存在
     pathExists: (targetPath) => ipcRenderer.invoke('path-exists', targetPath),
+    // 添加/移除 Hidden 属性:{ paths, hidden }
+    setHidden: (paths, hidden) => ipcRenderer.invoke('set-hidden', paths, hidden),
 
     // ===== 自定义排序方案 =====
     // 一个 json 一套方案,存在项目目录的 orders/ 下

@@ -582,6 +582,16 @@ const findFreeName = async (dir, name, existing) => {
     // 不能依赖 Get-Acl 这个 PowerShell cmdlet: 父进程 PSModulePath 指向 PS7 模块时
     // Windows PowerShell 5.1 加载不到它, 会导致所有 All Hidden 项被误判成系统项
     check('不依赖 Get-Acl cmdlet', !mainSrc.includes('(Get-Acl'))
+    // ===== 右键 隐藏/取消隐藏 =====
+    check('有 set-hidden 通道', mainSrc.includes("ipcMain.handle('set-hidden'"))
+    check('用 SetAttributes 改隐藏属性', mainSrc.includes('[System.IO.File]::SetAttributes'))
+    check('保留其它属性只改 Hidden 位', mainSrc.includes('-bor $flag') && mainSrc.includes('-bnot $flag'))
+    check('preload 暴露 setHidden', preloadSrc.includes('setHidden'))
+    check('readDir 条目带 hidden 标志', mainSrc.includes('item.hidden = rec?.hidden === true'))
+    check('右键有隐藏/取消隐藏', appSrc.includes("'取消隐藏(移除隐藏属性)'") && appSrc.includes("'隐藏(添加隐藏属性)'"))
+    check('多选也有隐藏选项', appSrc.includes("'toggle-hidden-many'"))
+    check('有切换隐藏处理分支', appSrc.includes("case 'toggle-hidden':") && appSrc.includes("case 'toggle-hidden-many':"))
+    check('有 toggleHidden 函数', appSrc.includes('const toggleHidden ='))
     check('每个开关只显示自己那类',
       mainSrc.includes("if (kind === 'dot') return opt.dot === true") &&
       mainSrc.includes("if (kind === 'system') return opt.system === true") &&
