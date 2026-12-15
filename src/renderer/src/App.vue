@@ -1468,7 +1468,16 @@ const onItemContextMenu = (e, item) => {
     const actionable = picked.filter(x => !isDrivePath(x.fullPath) && !isComputer(x.fullPath))
     const allHidden = actionable.length > 0 && actionable.every(x => x.hidden)
     const toggleItem = actionable.length
-      ? [{ key: 'toggle-hidden-many', label: allHidden ? `取消隐藏这 ${actionable.length} 项(移除隐藏属性)` : `隐藏这 ${actionable.length} 项(添加隐藏属性)` }]
+      ? [{
+          key: 'toggle-hidden-many',
+          toggle: {
+            label: `隐藏这 ${actionable.length} 项`,
+            checked: allHidden,
+            title: allHidden
+              ? '当前已全部隐藏，点击取消隐藏（移除 Hidden 属性）'
+              : '点击隐藏（添加 Hidden 属性）'
+          }
+        }]
       : []
     items.push(
       { separator: true },
@@ -1495,9 +1504,19 @@ const onItemContextMenu = (e, item) => {
     { key: 'copy', label: '复制' },
     { key: 'cut', label: '剪切' }
   ]
-  // 盘符和"此电脑"没有可改的隐藏属性;普通文件/文件夹给"隐藏/取消隐藏"
+  // 盘符和"此电脑"没有可改的隐藏属性;普通文件/文件夹给一个菜单内嵌的
+  // "隐藏"开关按钮:亮起 = 已隐藏,点击切换(取消隐藏)
   if (!isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {
-    base.push({ key: 'toggle-hidden', label: item.hidden ? '取消隐藏(移除隐藏属性)' : '隐藏(添加隐藏属性)' })
+    base.push({
+      key: 'toggle-hidden',
+      toggle: {
+        label: '隐藏',
+        checked: item.hidden === true,
+        title: item.hidden
+          ? '当前已隐藏，点击取消隐藏（移除 Hidden 属性）'
+          : '点击隐藏（添加 Hidden 属性）'
+      }
+    })
   }
   // 文件夹可以加备注(GitHub 仓库描述那样跟在名字后面)
   if (item.isDirectory && !isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {

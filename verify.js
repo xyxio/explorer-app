@@ -588,8 +588,15 @@ const findFreeName = async (dir, name, existing) => {
     check('保留其它属性只改 Hidden 位', mainSrc.includes('-bor $flag') && mainSrc.includes('-bnot $flag'))
     check('preload 暴露 setHidden', preloadSrc.includes('setHidden'))
     check('readDir 条目带 hidden 标志', mainSrc.includes('item.hidden = rec?.hidden === true'))
-    check('右键有隐藏/取消隐藏', appSrc.includes("'取消隐藏(移除隐藏属性)'") && appSrc.includes("'隐藏(添加隐藏属性)'"))
-    check('多选也有隐藏选项', appSrc.includes("'toggle-hidden-many'"))
+    // 隐藏/取消隐藏:菜单内嵌开关按钮(亮起 = 已隐藏,点击切换),不是普通菜单文字项
+    check('右键隐藏是内嵌开关', appSrc.includes('key: \'toggle-hidden\',') && appSrc.includes("label: '隐藏'") && appSrc.includes('checked: item.hidden === true'))
+    check('隐藏开关有状态说明', appSrc.includes('当前已隐藏，点击取消隐藏') && appSrc.includes('点击隐藏（添加 Hidden 属性）'))
+    check('多选隐藏也是内嵌开关', appSrc.includes("key: 'toggle-hidden-many'") && appSrc.includes('checked: allHidden'))
+    check('ContextMenu 支持 toggle 项', menuSrc.includes('item.toggle') && menuSrc.includes('role="switch"') && menuSrc.includes('aria-checked'))
+    check('ContextMenu 开关按钮样式', /\.toggle-btn[\s,{]/.test(menuSrc) && /\.toggle-track[\s,{]/.test(menuSrc) && /\.toggle-knob[\s,{]/.test(menuSrc))
+    check('开关亮起用强调色', /\.toggle-btn\.on \.toggle-track[\s\S]{0,60}var\(--accent\)/.test(menuSrc))
+    check('隐藏开关整行可点', /class="toggle-btn"[\s\S]{0,300}@click="onSelect\(item\)"/.test(menuSrc))
+    check('旧的长菜单文字已移除', !appSrc.includes('取消隐藏(移除隐藏属性)') && !appSrc.includes('隐藏(添加隐藏属性)'))
     check('有切换隐藏处理分支', appSrc.includes("case 'toggle-hidden':") && appSrc.includes("case 'toggle-hidden-many':"))
     check('有 toggleHidden 函数', appSrc.includes('const toggleHidden ='))
     check('每个开关只显示自己那类',

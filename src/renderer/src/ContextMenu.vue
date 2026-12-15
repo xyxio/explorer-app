@@ -13,6 +13,7 @@ const props = defineProps({
   // 菜单项:[{ key, label, disabled, danger, separator }]
   // separator: true 表示这是一条分隔线,不需要 key
   // form: { submitText, fields, validate } 表示这是一块内嵌表单(输入框 + 提交按钮)
+  // toggle: { label, checked, title } 表示菜单里内嵌的一个开关按钮(比如"隐藏")
   items: { type: Array, default: () => [] }
 })
 
@@ -189,6 +190,22 @@ onUnmounted(() => {
           {{ item.form.submitText || '应用' }}
         </button>
       </div>
+      <!-- 内嵌开关按钮:整行可点,右侧是拨动开关;亮起 = 开启 -->
+      <div v-else-if="item.toggle" class="toggle-row">
+        <button
+          type="button"
+          class="toggle-btn"
+          :class="{ on: item.toggle.checked, disabled: item.disabled }"
+          role="switch"
+          :aria-checked="item.toggle.checked ? 'true' : 'false'"
+          :disabled="item.disabled"
+          :title="item.toggle.title || ''"
+          @click="onSelect(item)"
+        >
+          <span class="toggle-label">{{ item.toggle.label }}</span>
+          <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+        </button>
+      </div>
       <div
         v-else
         class="item"
@@ -338,5 +355,65 @@ onUnmounted(() => {
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+/* ===== 内嵌开关按钮 ===== */
+/* 右键菜单里的"隐藏"开关:不是普通菜单项,而是一个带拨动开关的按钮行。
+   亮起(accent)= 已隐藏;点击切换。 */
+.toggle-row {
+  padding: 2px 4px;
+}
+.toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--btn-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.toggle-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--text-dim);
+}
+.toggle-btn.on {
+  border-color: var(--accent);
+}
+.toggle-btn.disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.toggle-track {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--border);
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+.toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.toggle-btn.on .toggle-track {
+  background: var(--accent);
+}
+.toggle-btn.on .toggle-knob {
+  transform: translateX(12px);
+  background: var(--accent-text);
 }
 </style>
