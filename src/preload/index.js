@@ -14,6 +14,12 @@ contextBridge.exposeInMainWorld('api',{
     openFile: (filePath) => ipcRenderer.invoke('open-file',filePath),
     // 启动时命令行带的路径(来自文件夹右键"用资源管理器打开")
     startupPath: () => ipcRenderer.invoke('startup-path'),
+    // 当前是否管理员身份
+    isElevated: () => ipcRenderer.invoke('is-elevated'),
+    // 以管理员身份重启并自动重试删除:{ openPath, trashPaths }
+    restartElevated: (opts) => ipcRenderer.invoke('restart-elevated', opts),
+    // 提权重启后带过来的待删除列表(一次性的)
+    startupTrash: () => ipcRenderer.invoke('startup-trash'),
     // 枚举本机所有可用盘符,无参数
     listDrives: () => ipcRenderer.invoke('list-drives'),
 

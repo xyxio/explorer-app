@@ -268,6 +268,12 @@ const getStartupPath = () => {
         if (!a || a.startsWith('-')) continue
         // 开发模式下 Electron 会带一个 "." 表示"加载当前目录",那不是用户想打开的路径
         if (a === '.' || a === './') continue
+        // 开发模式下 electron <app> 的 app 路径也不是用户想打开的目录
+        if (!app.isPackaged) {
+            try {
+                if (resolve(a) === resolve(app.getAppPath())) continue
+            } catch {}
+        }
         const p = normalizeStartupPath(a)
         if (!p) continue
         // 只要"存在的目录"或盘符根;不存在就跳过(可能是别的参数)
@@ -281,6 +287,85 @@ const getStartupPath = () => {
     return ''
 }
 ipcMain.handle('startup-path', () => getStartupPath())
+
+// ===== 管理员权限(删除受保护文件时用) =====
+// 当前进程是否管理员身份。用 whoami /groups 里的完整性级别 SID 判断,
+// 不受系统语言影响:S-1-16-12288 = High(已提权),S-1-16-8192 = Medium(普通)。
+const isElevated = () => new Promise(resolve => {
+    const whoami = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe')
+    execFile(whoami, ['/groups'], { windowsHide: true, encoding: 'utf8' }, (err, stdout) => {
+        if (err) return resolve(false)
+        resolve(/S-1-16-12288/.test(stdout || ''))
+    })
+})
+ipcMain.handle('is-elevated', () => isElevated())
+
+// PowerShell 单引号字符串转义(单引号内双写单引号)
+const psQuote = (v) => "'" + String(v).replace(/'/g, "''") + "'"
+// Start-Process -ArgumentList 用:带空格/引号的参数要自己包双引号
+const psArg = (v) => {
+    const str = String(v)
+    return /[\s"]/.test(str) ? '"' + str.replace(/"/g, '\\"') + '"' : str
+}
+
+// 以管理员身份重新启动本程序。
+// 待删除的路径写进临时文件交给新实例(--retry-trash=),新实例启动后自动重试;
+// 当前目录用普通位置参数带上,重启后还在原地。
+// UAC 只在系统弹一次;重启后整个会话都是管理员,再删除受保护文件不再询问。
+let restarting = false
+ipcMain.handle('restart-elevated', async (e, opts = {}) => {
+    if (restarting) return false
+    restarting = true
+    try {
+        const openPath = typeof opts.openPath === 'string' && opts.openPath && !opts.openPath.startsWith('::')
+            ? opts.openPath : ''
+        const trashPaths = Array.isArray(opts.trashPaths)
+            ? opts.trashPaths.filter(p => typeof p === 'string' && p) : []
+        let trashFile = ''
+        if (trashPaths.length) {
+            trashFile = join(app.getPath('temp'), `explorer-retry-trash-${Date.now()}.json`)
+            await writeFile(trashFile, JSON.stringify(trashPaths), 'utf8')
+        }
+        const args = []
+        // 开发模式:electron.exe 需要 app 路径作为第一个参数;打包后不需要
+        if (!app.isPackaged) args.push(app.getAppPath())
+        args.push('--elevated')
+        if (trashFile) args.push(`--retry-trash=${trashFile}`)
+        if (openPath) args.push(openPath)
+        const ps = `Start-Process -FilePath ${psQuote(process.execPath)} -ArgumentList ${args.map(psArg).map(psQuote).join(',')} -Verb RunAs`
+        await new Promise((resolve, reject) => {
+            execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps],
+                { windowsHide: true, encoding: 'utf8' }, (err, stdout, stderr) => {
+                    if (err) reject(new Error('ELEVATE_FAILED: ' + (String(stderr || err.message).trim() || '用户取消或权限不足')))
+                    else resolve()
+                })
+        })
+        // 新实例已经启动;稍等再退出当前实例,避免用户看到两个窗口同时闪
+        setTimeout(() => app.quit(), 400)
+        return true
+    } catch (err) {
+        restarting = false
+        throw err
+    }
+})
+
+// 提权重启后带过来的待删除列表。只读一次:读完清掉临时文件,
+// 之后的调用一律返回空,避免页面重载时把已经删掉的文件再删一遍。
+let startupTrashRead = false
+ipcMain.handle('startup-trash', async () => {
+    if (startupTrashRead) return []
+    startupTrashRead = true
+    const arg = process.argv.find(a => a.startsWith('--retry-trash='))
+    if (!arg) return []
+    const file = arg.slice('--retry-trash='.length)
+    let list = []
+    try {
+        const parsed = JSON.parse(await readFile(file, 'utf8'))
+        if (Array.isArray(parsed)) list = parsed.filter(p => typeof p === 'string' && p)
+    } catch {}
+    try { await rm(file, { force: true }) } catch {}
+    return list
+})
 
 // ==================== 文件操作 ====================
 // 设计原则:
@@ -346,18 +431,69 @@ ipcMain.handle('rename', async (e, oldPath, newName) => {
     return target
 })
 
+// 静音回收站:用 SHFileOperation 把一项移进回收站。
+// 为什么不用 Electron 的 shell.trashItem:它在 Windows 上遇到"拒绝访问"
+// 会弹出系统自带的"文件访问被拒绝"对话框并一直挂着,直到用户手动关掉才
+// 返回失败。我们需要的是一声不吭地失败,好让界面自己决定"要不要提权重试"。
+// FOF_ALLOWUNDO(回收站) | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+// 屏蔽所有对话框;返回码 0 成功,120(0x78) 表示源访问被拒绝。
+const SILENT_TRASH_PS = `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class DshSilentRecycle {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEOPSTRUCT {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public IntPtr pFrom;
+        public IntPtr pTo;
+        public ushort fFlags;
+        public int fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public IntPtr lpszProgressTitle;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
+    public static int Recycle(string path) {
+        var op = new SHFILEOPSTRUCT();
+        op.wFunc = 3; // FO_DELETE
+        op.pFrom = Marshal.StringToHGlobalUni(path + "\\0");
+        op.fFlags = 0x40 | 0x10 | 0x4 | 0x400;
+        int r = SHFileOperation(ref op);
+        Marshal.FreeHGlobal(op.pFrom);
+        return r;
+    }
+}
+'@
+exit [DshSilentRecycle]::Recycle($env:DSH_TRASH_TARGET)
+`
+const runSilentTrash = (targetPath) => new Promise((resolve, reject) => {
+    const encoded = Buffer.from(SILENT_TRASH_PS, 'utf16le').toString('base64')
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+        { windowsHide: true, env: { ...process.env, DSH_TRASH_TARGET: targetPath } }, (err) => {
+            if (!err) return resolve(true)
+            const code = typeof err.code === 'number' ? err.code : null
+            if (code === 120) return reject(new Error('EACCES: 没有权限移入回收站'))
+            if (code === 0x75) return reject(new Error('EINVAL: 已取消'))
+            reject(new Error('EPERM: 无法移入回收站(错误码 ' + (code === null ? err.message : code) + ')'))
+        })
+})
+
 // 删除到回收站(可恢复)
 ipcMain.handle('trash', async (e, targetPath) => {
-    // 盘符根和虚拟节点不是可删除的文件:交给回收站只会得到一句
-    // "Failed to perform delete operation",不如直接拒绝说清楚。
+    // 盘符根和虚拟节点不是可删除的文件:直接拒绝说清楚。
     if (!targetPath || typeof targetPath !== 'string') {
         throw new Error('EINVAL: 路径无效')
     }
     if (/^[A-Za-z]:[\\/]?$/.test(targetPath) || targetPath === '::computer') {
         throw new Error('EINVAL: 不能删除盘符,请对盘里的具体文件或文件夹操作')
     }
-    // shell.trashItem 是 Electron 的回收站接口,比 rm 安全
-    await shell.trashItem(targetPath)
+    if (!(await exists(targetPath))) {
+        throw new Error('ENOENT: 路径不存在,可能已被移动或删除')
+    }
+    await runSilentTrash(targetPath)
     return true
 })
 

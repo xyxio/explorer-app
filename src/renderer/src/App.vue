@@ -23,6 +23,8 @@ const isRoot = () => currentPath.value.endsWith(':\\')
 // ===== 错误与加载状态 =====
 const errorMsg = ref('') // 当前要显示的红色错误条,空字符串表示没有错误
 const isLoading = ref(false) // 是否正在读目录
+// 当前进程是否管理员身份(重启提权后为 true)
+const isAdmin = ref(false)
 
 // 把各种异常翻译成人能看懂的一句话
 // 注意:Error 对象经 IPC 传回渲染进程后,自定义的 code 字段会丢失,
@@ -1593,13 +1595,49 @@ const askTrash = (paths, displayName) => {
     defaultValue: null,
     confirmText: '删除',
     danger: true,
+    onConfirm: () => doTrash(paths, displayName)
+  }
+}
+
+// 执行删除。有失败时:显示错误;若当前不是管理员,提出"以管理员身份重启并重试"。
+// 为什么不是每次删除都弹 UAC:重启后整个会话都是管理员身份,后续删除不再询问。
+const doTrash = async (paths, displayName) => {
+  const failed = []
+  for (const p of paths) {
+    try {
+      await window.api.trash(p)
+    } catch (e) {
+      failed.push({ path: p, error: e })
+    }
+  }
+  if (failed.length === 0) {
+    errorMsg.value = ''
+    await refreshAfterChange()
+    return
+  }
+  errorMsg.value = explainOpError(failed[0].error, '删除')
+  if (isAdmin.value) return
+  modal.value = {
+    show: true,
+    kind: 'confirm',
+    title: '需要管理员权限',
+    message: `删除「${displayName}」需要管理员权限。\n要以管理员身份重新启动本程序并重试这次删除吗?\n重启后本次使用期间删除其它受保护文件不会再询问。`,
+    defaultValue: null,
+    confirmText: '以管理员身份重启',
+    danger: false,
     onConfirm: async () => {
-      let allOk = true
-      for (const p of paths) {
-        const ok = await runOp('删除', () => window.api.trash(p))
-        if (!ok) allOk = false
+      try {
+        await window.api.restartElevated({
+          openPath: isComputer(currentPath.value) ? '' : currentPath.value,
+          trashPaths: failed.map(f => f.path)
+        })
+      } catch (e) {
+        // 用户取消了 UAC,或启动新实例失败
+        const msg = String(e?.message || e || '')
+        errorMsg.value = /ELEVATE_FAILED/.test(msg)
+          ? '未获得管理员权限(已取消),删除没有执行'
+          : `以管理员身份重启失败:${msg}`
       }
-      if (allOk) await refreshAfterChange()
     }
   }
 }
@@ -1713,6 +1751,11 @@ onMounted(async () => {
   // 反过来的话会先按名称显示一下再跳成自定义顺序,视觉上闪一下。
   await refreshSchemes()
   try {
+    isAdmin.value = await window.api.isElevated()
+  } catch {
+    isAdmin.value = false
+  }
+  try {
     drives.value = await window.api.listDrives()
   } catch (e) {
     errorMsg.value = '枚举盘符失败:' + (e?.message || e)
@@ -1726,7 +1769,25 @@ onMounted(async () => {
     // 拿不到就当没带路径,用默认目录
   }
   // 没有启动路径时停在本机盘符列表("此电脑"),不再固定进 DSH 目录
-  loadDir(startup || COMPUTER)
+  await loadDir(startup || COMPUTER)
+  // 提权重启后带过来的待删除项:现在已是管理员身份,直接重试
+  try {
+    const pending = await window.api.startupTrash()
+    if (pending.length) {
+      let firstError = null
+      for (const p of pending) {
+        try {
+          await window.api.trash(p)
+        } catch (e) {
+          if (!firstError) firstError = e
+        }
+      }
+      if (firstError) errorMsg.value = explainOpError(firstError, '删除')
+      await refreshAfterChange()
+    }
+  } catch {
+    // 没有待删除项/读取失败不影响正常使用
+  }
 })
 
 // 让树自动展开到指定路径(当前路径在树里要能看到),逐级往下补子项
@@ -1907,6 +1968,8 @@ const revealPath = async path => {
           <span v-if="clipboard.paths.length" class="clip-hint">
             已{{ clipboard.mode === 'move' ? '剪切' : '复制' }} {{ clipboard.paths.length }} 项,可右键粘贴
           </span>
+          <!-- 管理员模式标识:提权后整个会话都带管理员身份,删除受保护文件不再弹 UAC -->
+          <span v-if="isAdmin" class="admin-badge" title="当前以管理员身份运行:删除受保护文件不会再弹 UAC">管理员模式</span>
         </div>
 
         <p v-if="!isLoading && displayItems.length === 0">当前文件夹是空的</p>
@@ -2331,6 +2394,16 @@ button:disabled {
   margin-left: 8px;
   color: var(--text-dim);
   font-size: 12px;
+}
+/* 管理员模式标识 */
+.admin-badge {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 11px;
+  flex-shrink: 0;
 }
 /* ===== 工具栏上的排序方案切换 ===== */
 /* 一套方案一个按钮,tabs 横向排开。方案多了会超出工具栏宽度,

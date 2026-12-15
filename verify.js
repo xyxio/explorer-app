@@ -248,7 +248,8 @@ const findFreeName = async (dir, name, existing) => {
     // ===== ⑧ 危险操作的安全约束 =====
     console.log('⑧ 危险操作安全约束')
     // 删除必须走回收站，不能出现 rm 直接删用户文件
-    check('删除走 shell.trashItem', mainSrc.includes('shell.trashItem'))
+    // 删除走静音 SHFileOperation 回收站（不用 shell.trashItem：权限不足时会弹系统对话框卡住）
+    check('删除走静音回收站', mainSrc.includes('DshSilentRecycle') && mainSrc.includes('runSilentTrash'))
     // 新建文件用 wx 独占标志，避免覆盖已有文件
     check('新建文件用 wx 独占标志', /writeFile\([^)]*flag:\s*'wx'/.test(mainSrc))
     // 重命名前检查目标是否存在
@@ -372,6 +373,19 @@ const findFreeName = async (dir, name, existing) => {
     check('回收站失败有中文提示', appSrc.includes('Failed to perform delete operation'))
     // 盘符根/虚拟节点不能交给回收站
     check('不能删除盘符', mainSrc.includes('不能删除盘符'))
+    // ===== 7c 删除提权重启 =====
+    console.log('7c 删除提权重启')
+    check('有 is-elevated 通道', mainSrc.includes("ipcMain.handle('is-elevated'"))
+    check('用 whoami 判提权', mainSrc.includes('S-1-16-12288'))
+    check('有 restart-elevated 通道', mainSrc.includes("ipcMain.handle('restart-elevated'"))
+    check('用 RunAs 提权启动', mainSrc.includes('-Verb RunAs'))
+    check('有 startup-trash 通道', mainSrc.includes("ipcMain.handle('startup-trash'"))
+    check('待删除列表走临时文件', mainSrc.includes('--retry-trash='))
+    check('preload 暴露提权 API', preloadSrc.includes('isElevated') && preloadSrc.includes('restartElevated') && preloadSrc.includes('startupTrash'))
+    check('界面有管理员状态', appSrc.includes('const isAdmin = ref(false)'))
+    check('删除失败弹提权框', appSrc.includes("title: '需要管理员权限'"))
+    check('提权重启按钮', appSrc.includes("confirmText: '以管理员身份重启'"))
+    check('启动后自动重试删除', appSrc.includes('window.api.startupTrash()'))
 
     // 文件变动后必须清树缓存，否则树里显示的还是旧内容
     check('变动后清空树缓存', /refreshAfterChange[\s\S]{0,200}treeOf\.value\s*=\s*\{\}/.test(appSrc))
