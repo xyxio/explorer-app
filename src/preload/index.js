@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('api',{
     pathExists: (targetPath) => ipcRenderer.invoke('path-exists', targetPath),
     // 添加/移除 Hidden 属性:{ paths, hidden }
     setHidden: (paths, hidden) => ipcRenderer.invoke('set-hidden', paths, hidden),
+    // 预检一批路径删除/改隐藏属性是否需要管理员:{ trash, hidden }
+    needsAdmin: (paths) => ipcRenderer.invoke('needs-admin', paths),
 
     // ===== 自定义排序方案 =====
     // 一个 json 一套方案,存在项目目录的 orders/ 下

@@ -335,7 +335,8 @@ const findFreeName = async (dir, name, existing) => {
         // 允许 rgba() 半透明遮罩，但禁止 #rrggbb 硬编码
         const hard = [...src.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map(m => m[0])
         // 危险操作的红色是刻意保留的品牌色，允许 c42b1c / e5534b
-        const allowed = new Set(['#c42b1c', '#e5534b'])
+        // UAC 盾牌的琥珀色也是刻意保留的警示色（仿 Windows 原生盾牌）
+        const allowed = new Set(['#c42b1c', '#e5534b', '#f0b429', '#b97f0e', '#3b2b05'])
         const bad = hard.filter(h => !allowed.has(h.toLowerCase()))
         check(`${name} 无意外硬编码颜色`, bad.length === 0, bad.length ? '发现:' + bad.join(',') : '')
     }
@@ -598,7 +599,7 @@ const findFreeName = async (dir, name, existing) => {
     check('readDir 条目带 hidden 标志', mainSrc.includes('item.hidden = rec?.hidden === true'))
     // 隐藏/取消隐藏:菜单内嵌开关按钮(亮起 = 已隐藏,点击切换),不是普通菜单文字项
     check('右键隐藏是内嵌开关', appSrc.includes('key: \'toggle-hidden\',') && appSrc.includes("label: '隐藏'") && appSrc.includes('paths: [item.fullPath]'))
-    check('隐藏开关有状态说明', appSrc.includes('当前已隐藏，点击取消隐藏') && appSrc.includes('点击隐藏（添加 Hidden 属性）'))
+    check('隐藏开关有状态说明', appSrc.includes('当前已隐藏,点击取消隐藏') && appSrc.includes("'点击隐藏'"))
     check('多选隐藏也是内嵌开关', appSrc.includes("key: 'toggle-hidden-many'") && appSrc.includes('checked: allHidden') && appSrc.includes('paths: actionable.map(x => x.fullPath)'))
     check('ContextMenu 支持 toggle 项', menuSrc.includes('item.toggle') && menuSrc.includes("emit('toggle-select', item.key)") && menuSrc.includes('role="switch"') && menuSrc.includes('aria-checked'))
     check('ContextMenu 开关按钮样式', /\.toggle-btn[\s,{]/.test(menuSrc) && /\.toggle-row[\s,{]/.test(menuSrc) && !menuSrc.includes('toggle-track'))
@@ -958,7 +959,22 @@ const findFreeName = async (dir, name, existing) => {
     check('有备注保存函数', appSrc.includes('const saveNotes = async'))
     check('有备注取值函数', appSrc.includes('const noteOf ='))
     check('有编辑备注函数', appSrc.includes('const editNote ='))
-    check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注…'") && appSrc.includes("'修改备注…'"))
+    check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注'") && appSrc.includes("'修改备注'"))
+    // 菜单文案规范:不用"(到回收站)"式括号说明,不用"…"省略号;
+    // 说明信息放菜单项右侧的灰色小字(note)
+    check('删除菜单项不带括号说明', !appSrc.includes('删除(到回收站)') && !appSrc.includes('(到回收站)'))
+    check('删除项说明用右侧小字', appSrc.includes("key: 'trash', label: '删除', note: '到回收站'") && appSrc.includes("key: 'trash-many', label: \`删除这 \${n} 项\`"))
+    check('菜单项不用省略号', !appSrc.includes('归为一组…') && !appSrc.includes('加入分组…') && !appSrc.includes('添加备注…') && !appSrc.includes('修改备注…'))
+    check('删除方案禁用提示用 note', appSrc.includes("note: schemeList.value.length <= 1 ? '至少保留一套' : ''"))
+    check('ContextMenu 支持右侧说明', menuSrc.includes('item.note') && menuSrc.includes('class="item-side"'))
+    check('ContextMenu 支持盾牌图标', menuSrc.includes('item.shield') && menuSrc.includes('class="shield"') && menuSrc.includes('item.toggle.shield'))
+    check('盾牌是 UAC 风格', menuSrc.includes('fill="#f0b429"'))
+    check('有 needs-admin 通道', mainSrc.includes("ipcMain.handle('needs-admin'"))
+    check('权限判定用 .NET ACL', mainSrc.includes('GetAccessRules') && mainSrc.includes('FileSystemRights') && !mainSrc.includes('(Get-Acl'))
+    check('预检结果有缓存', mainSrc.includes('needsAdminCache'))
+    check('preload 暴露 needsAdmin', preloadSrc.includes('needsAdmin'))
+    check('菜单打开后异步补盾牌', appSrc.includes('const markAdminShield =') && appSrc.includes('markAdminShield(') && appSrc.includes('window.api.needsAdmin'))
+    check('已是管理员不再预检', /const markAdminShield = async[\s\S]{0,200}isAdmin\.value\) return/)
     check('备注菜单只给文件夹', appSrc.includes('if (item.isDirectory && !isDrivePath(item.fullPath) && !isComputer(item.fullPath))'))
     check('备注有处理分支', appSrc.includes("case 'note-edit': return editNote(item)"))
     check('初始化读取备注', appSrc.includes('await loadNotes()'))

@@ -210,7 +210,9 @@ onUnmounted(() => {
           :disabled="item.disabled"
           :title="item.toggle.title || ''"
           @click="onToggleClick(item)"
-        >{{ item.toggle.label }}</button>
+        >
+          <svg v-if="item.toggle.shield" class="shield" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 1l6 2.2v5.1c0 3.4-2.4 6-6 6.9-3.6-.9-6-3.5-6-6.9V3.2L8 1z" fill="#f0b429" stroke="#b97f0e" stroke-width="1" /><path d="M5.2 8.2l1.9 1.9 3.7-4" fill="none" stroke="#3b2b05" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>{{ item.toggle.label }}
+        </button>
       </div>
       <div
         v-else
@@ -218,7 +220,12 @@ onUnmounted(() => {
         :class="{ disabled: item.disabled, danger: item.danger }"
         @click="onSelect(item)"
       >
-        {{ item.label }}
+        <span class="item-label">
+          <!-- UAC 盾牌:这项的操作可能需要管理员权限,提前提醒 -->
+          <svg v-if="item.shield" class="shield" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 1l6 2.2v5.1c0 3.4-2.4 6-6 6.9-3.6-.9-6-3.5-6-6.9V3.2L8 1z" fill="#f0b429" stroke="#b97f0e" stroke-width="1" /><path d="M5.2 8.2l1.9 1.9 3.7-4" fill="none" stroke="#3b2b05" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          {{ item.label }}
+        </span>
+        <span v-if="item.note" class="item-side">{{ item.note }}</span>
       </div>
     </template>
   </div>
@@ -245,6 +252,27 @@ onUnmounted(() => {
   border-radius: 3px;
   cursor: pointer;
   white-space: nowrap;
+  /* flex 只为容纳盾牌图标和右侧灰色说明;普通项只有 label,布局不变 */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* UAC 盾牌:需要管理员权限的操作提前提醒(仿 Windows 原生菜单) */
+.shield {
+  flex-shrink: 0;
+}
+/* 菜单项右侧的灰色补充说明(如"至少保留一套") */
+.item-side {
+  color: var(--text-dim);
+  font-size: 11px;
+  flex-shrink: 0;
 }
 .item:hover {
   background: var(--bg-hover);
@@ -369,8 +397,12 @@ onUnmounted(() => {
 .toggle-row {
   padding: 0;
 }
+.toggle-btn .shield {
+  margin-right: 6px;
+}
 .toggle-btn {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
   box-sizing: border-box;
   padding: 5px 9px;

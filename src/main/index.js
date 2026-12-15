@@ -497,6 +497,126 @@ ipcMain.handle('set-hidden', async (e, paths, hidden) => {
     return true
 })
 
+// 预检一批路径"删除 / 改隐藏属性"是否需要管理员权限。
+// 右键菜单打开时异步调,需要的话给菜单项加 UAC 盾牌提前提醒 --
+// 比点完失败再弹提权确认少一步意外。
+//
+// 判定分两层:
+// 1. UAC 保护位置(PICSCheck): Program Files / Windows / ProgramData 这类
+//    目录,即使 ACL 给了 Users Modify 权限,非提权进程写入仍会被系统拒绝。
+//    ACL 判不出来这种"位置级"保护,只能列位置:在保护目录*里面*的项,
+//    删除/改属性一律判"需要管理员"。命中即短路,不用跑 ACL。
+// 2. ACL 检查:其余路径用 .NET GetAccessControl 看当前用户有没有
+//    Delete / WriteAttributes 的 Allow 规则(排除 deny-only 的
+//    Administrators,泛型位先映射成具体权限)。
+// 读不到 ACL 的按"需要"处理 —— 保守提醒。预检不准还有失败后提权兜底。
+const needsAdminCache = new Map()
+
+// UAC 保护的安装目录(目录本身或其内部的项,非提权一律动不了)
+const UAC_PROTECTED = ['C:\\Program Files', 'C:\\Program Files (x86)', 'C:\\Windows', 'C:\\ProgramData']
+const isUnderUacProtected = (p) => {
+    const norm = String(p || '').replace(/\//g, '\\').toLowerCase()
+    return UAC_PROTECTED.some(d => {
+        const dd = d.toLowerCase()
+        return norm === dd || norm.startsWith(dd + '\\')
+    })
+}
+
+ipcMain.handle('needs-admin', async (e, paths) => {
+    if (!Array.isArray(paths) || paths.length === 0) return { trash: false, hidden: false }
+    if (paths.some(p => typeof p !== 'string' || !p)) return { trash: false, hidden: false }
+    const key = paths.join('|')
+    // 结果缓存 10 秒:右键同一批路径反复打开菜单时省掉重复的 PowerShell。
+    // 带时间戳,过期重算 —— ACL 改了/提权了都能在几秒内反映出来
+    const cached = needsAdminCache.get(key)
+    if (cached && Date.now() - cached.at < 10000) {
+        return { trash: cached.trash, hidden: cached.hidden }
+    }
+    // 第一层:UAC 保护位置直接判需要,不跑 PowerShell
+    const inProtected = paths.some(p => isUnderUacProtected(p))
+    if (inProtected) {
+        const result = { trash: true, hidden: true }
+        if (needsAdminCache.size > 300) needsAdminCache.clear()
+        needsAdminCache.set(key, { ...result, at: Date.now() })
+        return result
+    }
+    // 第二层:ACL 检查
+    const file = join(app.getPath('temp'), `explorer-needs-admin-${process.pid}-${Date.now()}.json`)
+    await writeFile(file, JSON.stringify(paths), 'utf8')
+    const ps = [
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+        '$ErrorActionPreference = "Continue"',
+        '$id = [System.Security.Principal.WindowsIdentity]::GetCurrent()',
+        '$userSid = $id.User.Value',
+        '# deny-only 令牌下 $id.Groups 不含 Administrators(deny-only),',
+        '# 但含 Users/Everyone 等真实启用组 —— 正好:有效权限就该按它算',
+        '$groups = @($id.Groups | ForEach-Object { $_.Value })',
+        '# 普通权限(Medium)下 ACL 里的 Administrators 规则对当前会话无效,',
+        '# 不能算作有权限,要排除掉;提权后(High)它真实生效,照常参与判定。',
+        '$elevated = $groups -contains "S-1-16-12288"',
+        '$adminSid = "S-1-5-32-544"',
+        '$list = Get-Content -LiteralPath $env:EXPLORER_ACL_FILE -Raw -Encoding UTF8 | ConvertFrom-Json',
+        '$needTrash = $false; $needHidden = $false',
+        '$FR = [System.Security.AccessControl.FileSystemRights]',
+        '# 泛型位(GenericAll = 0x10000000 等)不能直接 -band 具体权限,',
+        '# 要先按 Win32 的标准映射转成具体权限,否则会误判成有权限。',
+        '# GR=0x80000000 / GW=0x40000000 / GE=0x20000000 / GA=0x10000000',
+        'function Convert-Generic([int]$rights) {',
+        '  if ($rights -ge 0) { return $rights }',
+        '  $map = 0',
+        '  if (($rights -band 0x10000000) -ne 0) { $map = $map -bor [int]$FR::FullControl }',
+        '  if (($rights -band 0x20000000) -ne 0) { $map = $map -bor ([int]$FR::ExecuteFile -bor [int]$FR::ReadAttributes -bor [int]$FR::ReadPermissions) }',
+        '  if (($rights -band 0x40000000) -ne 0) { $map = $map -bor ([int]$FR::WriteData -bor [int]$FR::AppendData -bor [int]$FR::WriteAttributes -bor [int]$FR::WriteExtendedAttributes -bor [int]$FR::ReadPermissions) }',
+        '  if (($rights -band 0x80000000) -ne 0) { $map = $map -bor ([int]$FR::ReadData -bor [int]$FR::ReadAttributes -bor [int]$FR::ReadExtendedAttributes -bor [int]$FR::ReadPermissions) }',
+        '  return $map',
+        '}',
+        'foreach ($p in $list) {',
+        '  $okTrash = $false; $okHidden = $false',
+        '  try {',
+        '    $it = Get-Item -LiteralPath $p -Force',
+        '    if ($it.PSIsContainer) { $sec = [System.IO.Directory]::GetAccessControl($p, [System.Security.AccessControl.AccessControlSections]::Access) }',
+        '    else { $sec = [System.IO.File]::GetAccessControl($p, [System.Security.AccessControl.AccessControlSections]::Access) }',
+        '    $rules = $sec.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])',
+        '    foreach ($r in $rules) {',
+        '      $rights = Convert-Generic ([int]$r.FileSystemRights)',
+        '      if ($rights -eq 0) { continue }',
+        '      if ($r.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }',
+        '      $sid = $r.IdentityReference.Value',
+        '      if ($sid -eq $adminSid -and -not $elevated) { continue }',
+        '      if ($sid -ne $userSid -and -not ($groups -contains $sid)) { continue }',
+        '      if (($rights -band [int]$FR::Delete) -ne 0 -or ($rights -band [int]$FR::Modify) -ne 0 -or ($rights -band [int]$FR::FullControl) -ne 0) { $okTrash = $true }',
+        '      if (($rights -band [int]$FR::WriteAttributes) -ne 0 -or ($rights -band [int]$FR::Modify) -ne 0 -or ($rights -band [int]$FR::FullControl) -ne 0) { $okHidden = $true }',
+        '    }',
+        '  } catch { $needTrash = $true; $needHidden = $true }',
+        '  if (-not $okTrash) { $needTrash = $true }',
+        '  if (-not $okHidden) { $needHidden = $true }',
+        '}',
+        'Write-Output "$needTrash|$needHidden"'
+    ].join('\n')
+    let out = ''
+    try {
+        // promisify(execFile) 解析出 { stdout, stderr },只要 stdout
+        const r = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+            env: { ...process.env, EXPLORER_ACL_FILE: file },
+            windowsHide: true,
+            encoding: 'utf8',
+            timeout: 15000
+        })
+        out = r.stdout
+    } catch (err) {
+        out = String((err && err.stdout) || '')
+        console.log('[needs-admin] exec failed:', err && err.message)
+    } finally {
+        try { await rm(file, { force: true }) } catch {}
+    }
+    const m = String(out).trim().split('\n').pop().split('|')
+    const result = { trash: m[0] === 'True', hidden: m[1] === 'True' }
+    // 缓存有上限,满了整表清掉(防异常路径把内存撑爆)
+    if (needsAdminCache.size > 300) needsAdminCache.clear()
+    needsAdminCache.set(key, { ...result, at: Date.now() })
+    return result
+})
+
 // ==================== 文件操作 ====================
 // 设计原则:
 // 1. 所有参数在主进程再校验一次(渲染进程传来的一切都不可信)

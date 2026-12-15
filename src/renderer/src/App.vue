@@ -335,7 +335,8 @@ const onSchemeContextMenu = (e, name) => {
     { separator: true },
     {
       key: 'scheme-delete',
-      label: schemeList.value.length <= 1 ? '删除方案（至少保留一套）' : '删除这个方案',
+      label: '删除这个方案',
+      note: schemeList.value.length <= 1 ? '至少保留一套' : '',
       disabled: schemeList.value.length <= 1,
       danger: true
     }
@@ -1450,6 +1451,25 @@ const groupTarget = ref(null) // 右键时涉及的组,菜单里点"改名/换�
 // 当前目录的项(点空白时用)
 const menuItems = ref([])
 
+// 预检当前菜单涉及的路径"删除 / 改隐藏属性"要不要管理员权限,
+// 需要的话给对应菜单项加 UAC 盾牌。异步跑,结果回来就地更新菜单 ——
+// 菜单先显示(不卡右键),盾牌几十毫秒后出现,和 Windows 原生菜单一致。
+// 预检不准没关系:失败后还有"提权重启自动重试"兜底。
+const markAdminShield = async (paths, { trash = false, hidden = false } = {}) => {
+  if (isAdmin.value) return // 已是管理员身份,一般不会失败,不打扰
+  if (!trash && !hidden) return
+  try {
+    const need = await window.api.needsAdmin(paths)
+    if (!menuShow.value) return // 菜单已经关了就不用改
+    for (const it of menuItems.value) {
+      if (trash && need.trash && (it.key === 'trash' || it.key === 'trash-many')) it.shield = true
+      if (hidden && need.hidden && it.toggle && (it.key === 'toggle-hidden' || it.key === 'toggle-hidden-many')) it.toggle.shield = true
+    }
+  } catch {
+    // 预检失败就当不需要,菜单照常;真失败还有提权兜底
+  }
+}
+
 // 右键点到某一项
 const onItemContextMenu = (e, item) => {
   e.preventDefault()
@@ -1473,11 +1493,11 @@ const onItemContextMenu = (e, item) => {
     const items = [
       // 分组:框选/多选的主要用途之一,放最上面。
       // 已在一组里的多选也允许"再归一组",相当于把这几项拆出去 —— 比不给入口好
-      { key: 'make-group', label: `把选中的 ${n} 项归为一组…` }
+      { key: 'make-group', label: `把选中的 ${n} 项归为一组` }
     ]
     // 已经有组了才给"加入现有分组"。点进去再选哪个组(二级列表)
     if (groups.length > 0) {
-      items.push({ key: 'add-to-group', label: `把选中的 ${n} 项加入分组…` })
+      items.push({ key: 'add-to-group', label: `把选中的 ${n} 项加入分组` })
     }
     // 盘符/此电脑不能改隐藏属性;其余选中项可批量隐藏/取消隐藏
     const actionable = picked.filter(x => !isDrivePath(x.fullPath) && !isComputer(x.fullPath))
@@ -1490,8 +1510,8 @@ const onItemContextMenu = (e, item) => {
             checked: allHidden,
             paths: actionable.map(x => x.fullPath),
             title: allHidden
-              ? '当前已全部隐藏，点击取消隐藏（移除 Hidden 属性）'
-              : '点击隐藏（添加 Hidden 属性）'
+              ? '当前已全部隐藏,点击取消隐藏'
+              : '点击隐藏'
           }
         }]
       : []
@@ -1501,11 +1521,13 @@ const onItemContextMenu = (e, item) => {
       { key: 'cut-many', label: `剪切这 ${n} 项` },
       ...toggleItem,
       { separator: true },
-      { key: 'trash-many', label: `删除这 ${n} 项(到回收站)`, danger: true }
+      { key: 'trash-many', label: `删除这 ${n} 项`, note: '到回收站', danger: true }
     )
     menuItems.value = items
     groupTarget.value = null
     menuShow.value = true
+    // 后台预检:删除/隐藏要不要管理员,需要就补上 UAC 盾牌
+    markAdminShield(actionable.map(x => x.fullPath), { trash: true, hidden: toggleItem.length > 0 })
     return
   }
 
@@ -1530,26 +1552,30 @@ const onItemContextMenu = (e, item) => {
         checked: item.hidden === true,
         paths: [item.fullPath],
         title: item.hidden
-          ? '当前已隐藏，点击取消隐藏（移除 Hidden 属性）'
-          : '点击隐藏（添加 Hidden 属性）'
+          ? '当前已隐藏,点击取消隐藏'
+          : '点击隐藏'
       }
     })
   }
   // 文件夹可以加备注(GitHub 仓库描述那样跟在名字后面)
   if (item.isDirectory && !isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {
-    base.push({ key: 'note-edit', label: noteOf(item) ? '修改备注…' : '添加备注…' })
+    base.push({ key: 'note-edit', label: noteOf(item) ? '修改备注' : '添加备注' })
   }
   // 是组成员 -> 给"移出分组";不是组成员且有别的组 -> 给"加入分组"
   if (ownGroup) {
     base.push({ separator: true }, { key: 'remove-from-group', label: `移出分组「${ownGroup.name}」` })
   } else if (groups.length > 0) {
-    base.push({ separator: true }, { key: 'add-to-group', label: '加入分组…' })
+    base.push({ separator: true }, { key: 'add-to-group', label: '加入分组' })
   }
-  base.push({ separator: true }, { key: 'trash', label: '删除(到回收站)', danger: true })
+  base.push({ separator: true }, { key: 'trash', label: '删除', note: '到回收站', danger: true })
 
   groupTarget.value = ownGroup || null
   menuItems.value = base
   menuShow.value = true
+  // 后台预检:删除/隐藏要不要管理员,需要就补上 UAC 盾牌
+  if (!isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {
+    markAdminShield([item.fullPath], { trash: true, hidden: true })
+  }
 }
 
 // 右键点到空白处 => 针对当前目录的操作
@@ -1703,7 +1729,7 @@ const onMenuSelect = (key) => {
   }
 }
 
-// 点"加入分组…"后换一份菜单内容:列出当前文件夹所有组,点哪个加进哪个。
+// 点"加入分组"后换一份菜单内容:列出当前文件夹所有组,点哪个加进哪个。
 // 和组菜单一样是"换内容"而不是弹第二层浮层,少一层浮层、位置也不用重算。
 const openAddToGroupMenu = async () => {
   const groups = currentGroups.value
