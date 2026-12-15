@@ -374,11 +374,21 @@ ipcMain.handle('restart-elevated', async (e, opts = {}) => {
             trashFile = join(app.getPath('temp'), `explorer-retry-trash-${Date.now()}.json`)
             await writeFile(trashFile, JSON.stringify(trashPaths), 'utf8')
         }
+        // 待执行的隐藏操作(改受保护目录的 Hidden 属性失败 -> 提权重试)也用临时文件带过去
+        const hiddenPaths = Array.isArray(opts.hiddenPaths)
+            ? opts.hiddenPaths.filter(p => typeof p === 'string' && p) : []
+        const hiddenFlag = opts.hidden === true
+        let hiddenFile = ''
+        if (hiddenPaths.length) {
+            hiddenFile = join(app.getPath('temp'), `explorer-retry-hidden-${Date.now()}.json`)
+            await writeFile(hiddenFile, JSON.stringify({ paths: hiddenPaths, hidden: hiddenFlag }), 'utf8')
+        }
         const args = []
         // 开发模式:electron.exe 需要 app 路径作为第一个参数;打包后不需要
         if (!app.isPackaged) args.push(app.getAppPath())
         args.push('--elevated')
         if (trashFile) args.push(`--retry-trash=${trashFile}`)
+        if (hiddenFile) args.push(`--retry-hidden=${hiddenFile}`)
         if (openPath) args.push(openPath)
         const ps = `Start-Process -FilePath ${psQuote(process.execPath)} -ArgumentList ${args.map(psArg).map(psQuote).join(',')} -Verb RunAs`
         await new Promise((resolve, reject) => {
@@ -413,6 +423,29 @@ ipcMain.handle('startup-trash', async () => {
     } catch {}
     try { await rm(file, { force: true }) } catch {}
     return list
+})
+
+// 提权重启带来的待执行隐藏操作。只读一次,读完清掉临时文件,
+// 避免页面重载时把同一个操作执行两遍。
+let startupHiddenRead = false
+ipcMain.handle('startup-hidden', async () => {
+    if (startupHiddenRead) return null
+    startupHiddenRead = true
+    const arg = process.argv.find(a => a.startsWith('--retry-hidden='))
+    if (!arg) return null
+    const file = arg.slice('--retry-hidden='.length)
+    let payload = null
+    try {
+        const parsed = JSON.parse(await readFile(file, 'utf8'))
+        if (parsed && Array.isArray(parsed.paths) && parsed.paths.length) {
+            payload = {
+                paths: parsed.paths.filter(p => typeof p === 'string' && p),
+                hidden: parsed.hidden === true
+            }
+        }
+    } catch {}
+    try { await rm(file, { force: true }) } catch {}
+    return payload
 })
 
 // 修改一组文件/文件夹的 Hidden 属性(右键"隐藏/取消隐藏"用)。
@@ -450,7 +483,13 @@ ipcMain.handle('set-hidden', async (e, paths, hidden) => {
             timeout: 20000
         })
     } catch (err) {
-        const detail = String(err?.stderr || err?.message || err || '').trim().slice(0, 160)
+        const raw = String(err?.stderr || err?.message || err || '')
+        // 拒绝访问是"需要管理员"的明确信号:给人一句能行动的话,
+        // 不要把 PowerShell 的原始报错甩到界面上
+        if (/访问被拒绝|Access is denied|UnauthorizedAccess/i.test(raw)) {
+            throw new Error('EACCES: 没有权限修改隐藏属性(需要管理员权限)')
+        }
+        const detail = raw.trim().slice(0, 120)
         throw new Error('EINVAL: 修改隐藏属性失败' + (detail ? '(' + detail + ')' : ''))
     } finally {
         try { await rm(file, { force: true }) } catch {}

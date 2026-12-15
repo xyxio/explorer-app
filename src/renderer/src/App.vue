@@ -1225,9 +1225,10 @@ const onTimeModeContextMenu = (e) => {
   menuTarget.value = null
   groupTarget.value = null
   menuPos.value = { x: e.clientX, y: e.clientY }
+  // 两个互斥的开关按钮:当前方式亮蓝,点另一个就切过去,菜单不关
   menuItems.value = [
-    { key: 'time-absolute', label: timeMode.value === 'absolute' ? '绝对修改时间（当前）' : '绝对修改时间' },
-    { key: 'time-relative', label: timeMode.value === 'relative' ? '相对修改时间（当前）' : '相对修改时间' }
+    { key: 'time-absolute', toggle: { label: '绝对时间', checked: timeMode.value === 'absolute', title: '按 2026-12-16 01:00 这样的具体时间显示' } },
+    { key: 'time-relative', toggle: { label: '相对时间', checked: timeMode.value === 'relative', title: '按 3 分钟前 这样的相对时间显示' } }
   ]
   menuShow.value = true
 }
@@ -1396,14 +1397,28 @@ const expandAll = async () => {
 
 // ===== 文件操作 =====
 // 统一的操作错误翻译:主进程抛的错经 IPC 过来 code 会丢,只能从 message 抠
+// Error 对象过一次 IPC 会带上 "Error invoking remote method 'xxx': Error: "
+// 这样的包装前缀,直接显示就是一坨英文。剥掉前缀只留人写的部分
+const cleanIpcMessage = e => {
+  let m = String(e?.message || e || '')
+  m = m.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
+  m = m.replace(/^Error:\s*/, '')
+  return m
+}
+
 const explainOpError = (e, action) => {
   const code = errorCodeOf(e)
   if (code === 'EEXIST') return '同名文件或文件夹已存在'
-  if (code === 'EACCES' || code === 'EPERM') return '没有权限执行这个操作'
+  if (code === 'EACCES' || code === 'EPERM') {
+    // 主进程给人写的中文错误(如"没有权限修改隐藏属性")直接用;
+    // 系统级的英文错误保持笼统翻译
+    const m = cleanIpcMessage(e).replace(/^(EACCES|EPERM):\s*/, '').trim()
+    return /[\u4e00-\u9fa5]/.test(m) ? m : '没有权限执行这个操作'
+  }
   if (code === 'ENOENT') return '文件不存在,可能已被移动或删除'
   if (code === 'EBUSY') return '文件正被其它程序占用'
   if (code === 'ENOTEMPTY') return '文件夹不是空的'
-  if (code === 'EINVAL') return String(e?.message || '').replace(/^EINVAL:\s*/, '')
+  if (code === 'EINVAL') return cleanIpcMessage(e).replace(/^EINVAL:\s*/, '')
   // Electron 的 shell.trashItem 在 Windows 上失败只会给一句笼统的英文,
   // 没有错误码可分辨。实际原因几乎都是这几类:权限不够(C:\ 根目录、
   // 系统保护项)、文件正被占用、超过回收站容量,或者所在盘没有回收站。
@@ -1473,6 +1488,7 @@ const onItemContextMenu = (e, item) => {
           toggle: {
             label: `隐藏这 ${actionable.length} 项`,
             checked: allHidden,
+            paths: actionable.map(x => x.fullPath),
             title: allHidden
               ? '当前已全部隐藏，点击取消隐藏（移除 Hidden 属性）'
               : '点击隐藏（添加 Hidden 属性）'
@@ -1512,6 +1528,7 @@ const onItemContextMenu = (e, item) => {
       toggle: {
         label: '隐藏',
         checked: item.hidden === true,
+        paths: [item.fullPath],
         title: item.hidden
           ? '当前已隐藏，点击取消隐藏（移除 Hidden 属性）'
           : '点击隐藏（添加 Hidden 属性）'
@@ -1566,6 +1583,67 @@ const onTreeBlankContextMenu = (e) => {
   menuShow.value = true
 }
 
+// 菜单内嵌开关按钮的点击(隐藏开关 / 时间方式)。点开关不关菜单:
+// 状态就地翻转,操作在后台执行,失败把开关翻回来并在错误条说明
+const onMenuToggleSelect = async (key) => {
+  // 时间显示方式:两个互斥开关,点谁谁亮
+  if (key.startsWith('time-')) {
+    const mode = key === 'time-relative' ? 'relative' : 'absolute'
+    if (timeMode.value === mode) return
+    setTimeMode(mode) // 里面会 saveScheme
+    for (const it of menuItems.value) {
+      if (it.toggle && it.key.startsWith('time-')) it.toggle.checked = it.key === key
+    }
+    return
+  }
+  // 隐藏开关(单选/多选共用):要操作的路径在菜单项里带着,不依赖实时选区。
+  // 必须拷成普通数组:menuItems 里的数组是响应式代理,直接过 IPC 会
+  // 结构化克隆失败("An object could not be cloned")
+  const entry = menuItems.value.find(x => x.key === key && x.toggle)
+  if (!entry || !entry.toggle) return
+  const paths = [...(entry.toggle.paths || [])]
+  if (!paths.length) return
+  const next = !entry.toggle.checked
+  entry.toggle.checked = next // 先乐观翻转,失败再翻回来
+  const ok = await runOp(next ? '隐藏' : '取消隐藏', () => window.api.setHidden(paths, next))
+  if (!ok) {
+    entry.toggle.checked = !next
+    await offerElevateForHidden(paths, next)
+    return
+  }
+  if (next) {
+    // 隐藏成功的项从选中集合里去掉:列表里它可能马上就消失
+    const sel = new Set(selectedPaths.value)
+    for (const p of paths) sel.delete(p)
+    selectedPaths.value = sel
+    if (paths.includes(lastClickedPath.value)) lastClickedPath.value = ''
+  }
+  await refreshAfterChange()
+}
+
+// 隐藏属性改不动(权限不足)时,和删除受保护文件同一套流程:
+// 询问是否以管理员身份重启,重启后自动重试(--retry-hidden=)
+const offerElevateForHidden = (paths, hide) => {
+  if (isAdmin.value) {
+    errorMsg.value = '没有权限修改隐藏属性,当前已是管理员身份,可能是文件被系统保护'
+    return
+  }
+  askConfirm(
+    `没有权限${hide ? '隐藏' : '取消隐藏'}这 ${paths.length} 项(需要管理员权限)。\n要以管理员身份重启程序并自动重试吗?`,
+    async () => {
+      try {
+        await window.api.restartElevated({ openPath: currentPath.value, hiddenPaths: paths, hidden: hide })
+      } catch (e) {
+        const msg = String(e?.message || e || '')
+        errorMsg.value = /ELEVATE_FAILED/.test(msg)
+          ? '未获得管理员权限(已取消),隐藏没有执行'
+          : `以管理员身份重启失败:${msg}`
+      }
+    },
+    '需要管理员权限'
+  )
+}
+
 const onMenuSelect = (key) => {
   const item = menuTarget.value
   menuShow.value = false
@@ -1582,17 +1660,8 @@ const onMenuSelect = (key) => {
     case 'copy': return setClipboard([item.fullPath], 'copy')
     case 'cut': return setClipboard([item.fullPath], 'move')
     case 'trash': return askTrash([item.fullPath], item.name)
-    // 切换隐藏属性(Hidden)
+    // 备注。隐藏开关和时间方式走 onMenuToggleSelect(点开关不关菜单)
     case 'note-edit': return editNote(item)
-    case 'time-absolute': return setTimeMode('absolute')
-    case 'time-relative': return setTimeMode('relative')
-    case 'toggle-hidden': return toggleHidden([item.fullPath], !item.hidden)
-    case 'toggle-hidden-many': {
-      const actionable = selectedItems.value.filter(x => !isDrivePath(x.fullPath) && !isComputer(x.fullPath))
-      if (!actionable.length) return
-      const allHidden = actionable.every(x => x.hidden)
-      return toggleHidden(actionable.map(x => x.fullPath), !allHidden)
-    }
     // 批量操作:作用范围是当前选中的全部项
     case 'copy-many': return setClipboard(selectedItems.value.map(x => x.fullPath), 'copy')
     case 'cut-many': return setClipboard(selectedItems.value.map(x => x.fullPath), 'move')
@@ -2087,6 +2156,13 @@ onMounted(async () => {
   } catch {
     // 没有待删除项/读取失败不影响正常使用
   }
+  // 提权重启带过来的待执行隐藏操作:现在已是管理员身份,直接重试
+  try {
+    const pendingHidden = await window.api.startupHidden()
+    if (pendingHidden && Array.isArray(pendingHidden.paths) && pendingHidden.paths.length) {
+      await toggleHidden(pendingHidden.paths, pendingHidden.hidden === true)
+    }
+  } catch {}
 })
 
 // 让树自动展开到指定路径(当前路径在树里要能看到),逐级往下补子项
@@ -2292,10 +2368,10 @@ const revealPath = async path => {
               <button
                 type="button"
                 class="col-time time-toggle"
-                :title="timeMode === 'relative' ? '当前显示:相对修改时间（右键或点击切换）' : '当前显示:绝对修改时间（右键或点击切换）'"
+                :title="timeMode === 'relative' ? '当前按相对时间显示,点击/右键可切换' : '当前按绝对时间显示,点击/右键可切换'"
                 @click.stop="onTimeModeContextMenu($event)"
                 @contextmenu.stop.prevent="onTimeModeContextMenu($event)"
-              >{{ timeMode === 'relative' ? '修改时间（相对）' : '修改时间' }}</button>
+              >修改时间</button>
               <span class="col-handle-gap" aria-hidden="true"></span>
             </li>
             <!-- data-path 给框选用:框选时遍历这些 li 量位置。
@@ -2523,6 +2599,7 @@ const revealPath = async path => {
       :y="menuPos.y"
       :items="menuItems"
       @select="onMenuSelect"
+      @toggle-select="onMenuToggleSelect"
       @form-submit="onMenuFormSubmit"
       @close="menuShow = false"
     />

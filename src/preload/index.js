@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('api',{
     restartElevated: (opts) => ipcRenderer.invoke('restart-elevated', opts),
     // 提权重启后带过来的待删除列表(一次性的)
     startupTrash: () => ipcRenderer.invoke('startup-trash'),
+    // 提权重启后带过来的待执行隐藏操作(一次性的):{ paths, hidden } 或 null
+    startupHidden: () => ipcRenderer.invoke('startup-hidden'),
     // 枚举本机所有可用盘符,无参数
     listDrives: () => ipcRenderer.invoke('list-drives'),
 

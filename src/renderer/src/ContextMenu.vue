@@ -13,11 +13,12 @@ const props = defineProps({
   // 菜单项:[{ key, label, disabled, danger, separator }]
   // separator: true 表示这是一条分隔线,不需要 key
   // form: { submitText, fields, validate } 表示这是一块内嵌表单(输入框 + 提交按钮)
-  // toggle: { label, checked, title } 表示菜单里内嵌的一个开关按钮(比如"隐藏")
+  // toggle: { label, checked, paths, title } 菜单内嵌开关按钮(如"隐藏"):
+  //   checked 决定是否蓝色填充;点击只发 toggle-select,不关闭菜单
   items: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['select', 'close', 'form-submit'])
+const emit = defineEmits(['select', 'close', 'form-submit', 'toggle-select'])
 
 const menuEl = ref(null)
 // 调整后的位置:防止菜单超出窗口边界
@@ -86,6 +87,13 @@ const onSelect = (item) => {
   if (item.separator || item.disabled) return
   emit('select', item.key)
   emit('close')
+}
+
+// 开关型菜单项(内嵌按钮):点击只发 toggle-select,不关闭菜单 ——
+// 切换后用户还能继续点菜单里的其它项
+const onToggleClick = (item) => {
+  if (item.separator || item.disabled) return
+  emit('toggle-select', item.key)
 }
 
 // 提交内嵌表单。
@@ -190,7 +198,8 @@ onUnmounted(() => {
           {{ item.form.submitText || '应用' }}
         </button>
       </div>
-      <!-- 内嵌开关按钮:整行可点,右侧是拨动开关;亮起 = 开启 -->
+      <!-- 内嵌开关按钮:样式模仿工具栏的"隐藏文件"按钮 ——
+           平时普通样子,开启后整块蓝色填充白字。点击只切换,不关菜单 -->
       <div v-else-if="item.toggle" class="toggle-row">
         <button
           type="button"
@@ -200,11 +209,8 @@ onUnmounted(() => {
           :aria-checked="item.toggle.checked ? 'true' : 'false'"
           :disabled="item.disabled"
           :title="item.toggle.title || ''"
-          @click="onSelect(item)"
-        >
-          <span class="toggle-label">{{ item.toggle.label }}</span>
-          <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
-        </button>
+          @click="onToggleClick(item)"
+        >{{ item.toggle.label }}</button>
       </div>
       <div
         v-else
@@ -357,22 +363,20 @@ onUnmounted(() => {
   background: var(--border);
 }
 /* ===== 内嵌开关按钮 ===== */
-/* 右键菜单里的"隐藏"开关:不是普通菜单项,而是一个带拨动开关的按钮行。
-   亮起(accent)= 已隐藏;点击切换。 */
+/* 样式模仿工具栏的"隐藏文件"按钮:平时普通样子,开启后蓝色填充白字。
+   文字要和普通菜单项对齐:按钮边框 1px + 内边距 9px = 10px,
+   正好等于 .item 的左右内边距。 */
 .toggle-row {
-  padding: 2px 4px;
+  padding: 0;
 }
 .toggle-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  display: block;
   width: 100%;
   box-sizing: border-box;
-  padding: 5px 8px;
+  padding: 5px 9px;
   border: 1px solid var(--border);
   border-radius: 3px;
-  background: var(--btn-bg);
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 13px;
@@ -381,39 +385,19 @@ onUnmounted(() => {
 }
 .toggle-btn:hover:not(:disabled) {
   background: var(--bg-hover);
-  border-color: var(--text-dim);
 }
 .toggle-btn.on {
+  background: var(--accent);
   border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.toggle-btn.on:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 .toggle-btn.disabled {
   opacity: 0.5;
   cursor: default;
-}
-.toggle-track {
-  position: relative;
-  width: 28px;
-  height: 16px;
-  border-radius: 8px;
-  background: var(--border);
-  flex-shrink: 0;
-  transition: background 0.15s ease;
-}
-.toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--text-dim);
-  transition: transform 0.15s ease, background 0.15s ease;
-}
-.toggle-btn.on .toggle-track {
-  background: var(--accent);
-}
-.toggle-btn.on .toggle-knob {
-  transform: translateX(12px);
-  background: var(--accent-text);
 }
 </style>
