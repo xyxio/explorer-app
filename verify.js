@@ -573,7 +573,15 @@ const findFreeName = async (dir, name, existing) => {
     // 三类独立、互斥归类：点文件 > 系统文件 > 隐藏文件，各自只受自己的开关控制
     check('有互斥归类函数', mainSrc.includes('const classifyEntry ='))
     check('点文件按名字优先', /const classifyEntry[\s\S]{0,160}startsWith\('\.'\)\) return 'dot'/.test(mainSrc))
-    check('系统文件优先于隐藏文件', /if \(rec\?\.system === true\) return 'system'[\s\S]{0,120}if \(rec\?\.hidden === true\) return 'hidden'/.test(mainSrc))
+    check('系统属性优先于隐藏属性', mainSrc.includes("if (rec?.system === true) return 'system'"))
+    // Hidden-only 的系统项(Windows/ProgramData/$WinREAgent 这类,所有者为 SYSTEM/TrustedInstaller/Administrators)
+    // 要按所有者归到系统文件,不能算隐藏文件
+    check('查 Hidden 项的所有者', mainSrc.includes('GetOwner([System.Security.Principal.SecurityIdentifier])'))
+    check('隐藏文件按所有者区分', mainSrc.includes("return rec.hiddenOwnerIsMe === true ? 'hidden' : 'system'"))
+    check('Hidden 输出带所有者标记', mainSrc.includes('"H|" + $mine + "|" + $leaf'))
+    // 不能依赖 Get-Acl 这个 PowerShell cmdlet: 父进程 PSModulePath 指向 PS7 模块时
+    // Windows PowerShell 5.1 加载不到它, 会导致所有 All Hidden 项被误判成系统项
+    check('不依赖 Get-Acl cmdlet', !mainSrc.includes('(Get-Acl'))
     check('每个开关只显示自己那类',
       mainSrc.includes("if (kind === 'dot') return opt.dot === true") &&
       mainSrc.includes("if (kind === 'system') return opt.system === true") &&

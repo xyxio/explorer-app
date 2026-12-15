@@ -72,10 +72,11 @@ ipcMain.handle('read-dir',async (e,dirPath,show) =>{ // 首参数e是Electron自
     ])
     // 三类隐藏项各自独立、互斥归类,由三个开关分别控制:
     //   - 点文件:  名字以 . 开头(.git / .gitignore 这类跨平台约定)
-    //   - 系统文件:带 System 属性(desktop.ini、pagefile.sys 这类,
-    //              通常同时也带 Hidden —— 按系统文件归,不算"隐藏文件")
-    //   - 隐藏文件:带 Hidden 属性、但既不是点文件也不是系统文件
-    //              (也就是手动 attrib +H 的那类)
+    //   - 系统文件:带 System 属性(desktop.ini、pagefile.sys 这类,通常
+    //              同时也带 Hidden);或只有 Hidden 属性、但所有者不是
+    //              当前用户(SYSTEM / TrustedInstaller / Administrators,
+    //              如 Windows、ProgramData、$WinREAgent)
+    //   - 隐藏文件:带 Hidden 属性、所有者是当前用户(手动 attrib +H 的那类)
     //   - 其余:    始终显示
     //
     // 为什么互斥而不是"或":以前是任一属性对上开关就显示,结果只开
@@ -84,8 +85,12 @@ ipcMain.handle('read-dir',async (e,dirPath,show) =>{ // 首参数e是Electron自
     // 只显示它自己那一类,不会互相带出别的类。
     const classifyEntry = (name, rec) => {
         if (name.startsWith('.')) return 'dot'
+        // System 属性 = 系统文件;只有 Hidden 属性但所有者不是当前用户
+        // (SYSTEM / TrustedInstaller / Administrators,如 Windows、
+        // ProgramData、$WinREAgent)也按系统文件算;剩下 Hidden 且归属
+        // 当前用户的才是"隐藏文件"(手动 attrib +H 的那类)
         if (rec?.system === true) return 'system'
-        if (rec?.hidden === true) return 'hidden'
+        if (rec?.hidden === true) return rec.hiddenOwnerIsMe === true ? 'hidden' : 'system'
         return 'normal'
     }
     const visible = items.filter(item => {
@@ -129,14 +134,22 @@ const getMeta = async (fullPath, isDirectory) => {
     }
 }
 
-// 批量查一个目录里哪些条目应该被隐藏,返回名字的 Set
+// 批量查一个目录里哪些条目带有 Hidden/System 属性,以及 Hidden 项是不是当前用户自己加的。
+// 返回 Map<名字, {hidden, system, hiddenOwnerIsMe}>
 //
 // 为什么不用 Node 的 fs:实测 fs.stat().mode 在 Windows 上恒为 100666,
 // 完全不带 Hidden/System 信息,三种属性不同的文件读出来一模一样。
 // 所以必须调 Win32 的 GetAttributes,通过 PowerShell 批量做,
 // 一次进程调用处理整个目录,比逐个文件查快得多(根目录约 150ms)。
 //
-// 过滤三种情况,与 Windows 资源管理器默认行为一致:
+// 为什么要查所有者:Windows 的"系统目录"并不都带 System 属性,比如
+// C:\Windows、C:\ProgramData、C:\$WinREAgent 只有 Hidden 属性,
+// 但它们是系统项(所有者为 SYSTEM / TrustedInstaller / Administrators);
+// 而用户手动 attrib +H 的文件,所有者和当前用户一致。
+// 所以把"Hidden 且所有者不是当前用户"也归为系统文件,只把
+// "Hidden 且所有者是自己"算隐藏文件。
+//
+// 过滤三种情况:
 //   1. Hidden 属性(attrib +H)
 //   2. System 属性(attrib +S,如 desktop.ini、System Volume Information)
 //   3. 点开头(.git、.gitignore 这类跨平台的隐藏约定)
@@ -147,14 +160,29 @@ const getHiddenNames = async (dirPath) => {
         '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
         '$ErrorActionPreference = "SilentlyContinue"',
         '$items = [System.IO.Directory]::GetFileSystemEntries($env:EXPLORER_DIR)',
+        '$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
         'foreach ($p in $items) {',
         '  $a = [System.IO.File]::GetAttributes($p)',
         '  $h = ($a -band [System.IO.FileAttributes]::Hidden) -ne 0',
         '  $s = ($a -band [System.IO.FileAttributes]::System) -ne 0',
-        // 输出 "H|名字" 或 "S|名字",两者都有就输出两行 ——
-        // 界面要按类别分别开关,不能只给一个"是隐藏"的布尔值
-        '  if ($h) { "H|" + [System.IO.Path]::GetFileName($p) }',
-        '  if ($s) { "S|" + [System.IO.Path]::GetFileName($p) }',
+        '  $leaf = [System.IO.Path]::GetFileName($p)',
+        // H|1|名字 / H|0|名字:1=所有者是自己(手动隐藏),0=所有者是系统/管理员
+        // S|名字:带 System 属性
+        '  if ($h) {',
+        '    $mine = "0"',
+        '    try {',
+        // 不用 Get-Acl 命令:它是 PowerShell 模块里的 cmdlet,当父进程的
+        // PSModulePath 指向 PowerShell 7 的模块目录时,Windows PowerShell 5.1
+        // 加载不到它(被 catch 吞掉后所有隐藏项会被误判成系统项)。
+        // 直接用 .NET 的 GetAccessControl,不依赖模块加载。
+        '      $isDir = ($a -band [System.IO.FileAttributes]::Directory) -ne 0',
+        '      if ($isDir) { $acl = [System.IO.Directory]::GetAccessControl($p) } else { $acl = [System.IO.File]::GetAccessControl($p) }',
+        '      $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value',
+        '      if ($owner -eq $me) { $mine = "1" }',
+        '    } catch {}',
+        '    "H|" + $mine + "|" + $leaf',
+        '  }',
+        '  if ($s) { "S|" + $leaf }',
         '}'
     ].join('\n')
 
@@ -166,19 +194,30 @@ const getHiddenNames = async (dirPath) => {
             windowsHide: true, // 不弹黑框
             maxBuffer: 10 * 1024 * 1024,
             encoding: 'utf8',
-            timeout: 10000 // 超过 10 秒放弃,不让界面卡死
+            timeout: 20000 // 超过 20 秒放弃,不让界面卡死(逐项查所有者会稍慢)
         })
-        // 聚合成 Map<名字, {hidden, system}>
+        // 聚合成 Map<名字, {hidden, system, hiddenOwnerIsMe}>
         const out = new Map()
         for (const line of stdout.split(/\r?\n/)) {
             const t = line.trim()
             if (!t || t.length < 3 || t[1] !== '|') continue
             const kind = t[0]
-            const name = t.slice(2)
-            const rec = out.get(name) || { hidden: false, system: false }
-            if (kind === 'H') rec.hidden = true
-            else if (kind === 'S') rec.system = true
-            out.set(name, rec)
+            if (kind === 'S') {
+                const name = t.slice(2)
+                const rec = out.get(name) || { hidden: false, system: false, hiddenOwnerIsMe: false }
+                rec.system = true
+                out.set(name, rec)
+            } else if (kind === 'H') {
+                const rest = t.slice(2)
+                const sep = rest.indexOf('|')
+                if (sep < 0) continue
+                const mine = rest.slice(0, sep) === '1'
+                const name = rest.slice(sep + 1)
+                const rec = out.get(name) || { hidden: false, system: false, hiddenOwnerIsMe: false }
+                rec.hidden = true
+                rec.hiddenOwnerIsMe = mine
+                out.set(name, rec)
+            }
         }
         return out
     } catch {

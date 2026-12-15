@@ -1940,7 +1940,7 @@ const revealPath = async path => {
               type="button"
               class="show-btn"
               :class="{ active: showFlags.hidden }"
-              title="只显示手动添加隐藏属性（Hidden）的文件（不含系统文件和点文件）"
+              title="只显示隐藏属性（Hidden）属于当前用户的文件（也就是手动隐藏的那类）;系统文件和点文件由右边两个开关控制"
               @click="toggleShow('hidden')"
             >
               隐藏文件
@@ -1949,7 +1949,7 @@ const revealPath = async path => {
               type="button"
               class="show-btn"
               :class="{ active: showFlags.system }"
-              title="只显示带系统属性（System）的文件,如 desktop.ini;它们通常同时带隐藏属性"
+              title="只显示系统文件:带 System 属性的（如 desktop.ini）,或带隐藏属性但归 SYSTEM/管理员所有的系统目录（如 Windows、ProgramData、$WinREAgent）"
               @click="toggleShow('system')"
             >
               系统文件
