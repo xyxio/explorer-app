@@ -621,6 +621,21 @@ const findFreeName = async (dir, name, existing) => {
     check('组菜单没有整组上下移', !appSrc.includes("key: 'group-up'"))
     // 同组的项在顺序数组里必须连续，否则"共享一个排序位置"就无从谈起
     check('建组时把成员排到一起', /const rest = order\.filter\(x => !names\.includes\(x\)\)/.test(appSrc))
+    // 建组前把不在顺序数组里的新项按显示顺序补进去，否则组里只进"在顺序里的项"
+    check('建组补齐顺序缺失项', appSrc.includes('const missing = names.filter'))
+    check('建组按显示顺序补位', appSrc.includes('const displayNames = displayItems.value.map(x => x.name)'))
+    // 同名分组: 建组与改组名都要校验并提示
+    check('同名建组被拒绝', appSrc.includes('if (currentGroups.value.some(g => g.name === n)) return null'))
+    check('建组重名有提示', appSrc.includes('已经有叫「${name}」的分组了,换一个名字'))
+    check('改组名重名校验', appSrc.includes('x.id !== group.id && x.name === name'))
+    check('建组弹框带校验函数', /case 'make-group':[\s\S]{0,700}validate|case 'make-group':[\s\S]{0,900}已经有叫/.test(appSrc))
+    // 组内成员拖拽: 组头拖整组、组内行只在组内换位
+    check('有组头整组拖动启动函数', appSrc.includes('const onGroupHeadDragStart ='))
+    check('成员手柄用 member 负载', appSrc.includes("dragPayload.value = { type: 'member'"))
+    check('组内有落点计算', appSrc.includes('const calcMemberDropIndex ='))
+    check('组内有成员换位函数', appSrc.includes('const dropMemberAt ='))
+    check('组内拖拽清除与处理', appSrc.includes('memberDrop.value = null') && appSrc.includes('const memberDrop = ref(null)'))
+    check('组头手柄绑定整组拖动', appSrc.includes('onGroupHeadDragStart($event, block.group)'))
     check('建组插到最先出现的位置', /let pos = order\.length/.test(appSrc))
     // 一个名字不能同时属于两个组
     check('建组时从旧组摘掉', appSrc.includes('items: g.items.filter(x => !names.includes(x))'))

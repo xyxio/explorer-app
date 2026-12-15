@@ -433,15 +433,26 @@ const setGroups = (list) => {
 // 用户的直觉是"我框中的那块地方变成一个组",不是跳到列表末尾去。
 const makeGroup = (name) => {
   const picked = selectedItems.value
-  if (picked.length === 0) return
+  if (picked.length === 0) return null
   const n = (name || '').trim()
-  if (!n) return
+  if (!n) return null
+  // 重名组在界面上分不清,直接拒绝(输入框校验之外再兜一次)
+  if (currentGroups.value.some(g => g.name === n)) return null
 
   // 排序基线先落一份,否则后面算位置时 currentOrder 是空的
   if (currentOrder.value.length === 0) syncOrderFromDisplay()
 
   const names = picked.map(x => x.name)
-  const order = currentOrder.value.slice()
+  // 新项(建档后才新建的文件等)不在顺序数组里 —— 必须先按当前显示顺序
+  // 补进去,否则下面 inOrder = order.filter(选中的名字) 会把它们漏掉,
+  // 表现为"选了一堆,但组里只有几个"
+  let order = currentOrder.value.slice()
+  const missing = names.filter(nm => !order.includes(nm))
+  if (missing.length) {
+    const displayNames = displayItems.value.map(x => x.name)
+    for (const nm of displayNames) if (missing.includes(nm) && !order.includes(nm)) order.push(nm)
+    for (const nm of names) if (!order.includes(nm)) order.push(nm)
+  }
   // 找到选中项里在顺序中最靠前的那个下标
   let pos = order.length
   for (const nm of names) {
@@ -470,6 +481,7 @@ const makeGroup = (name) => {
 
   schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: rest }
   setGroups([...cleaned, group])
+  return group
 }
 
 // ===== 组成员增删 =====
@@ -552,22 +564,92 @@ const ensureOrderBaseline = () => {
 //   - 散项可以插到列表任意位置(但插不进组内部,那段是组的私有区间)
 //   - 组成员只能插到同一组内部的其他位置
 
-// 当前正在拖的东西:{ type: 'item'|'group', name?, groupId? }
+// 当前正在拖的东西:
+//   - 'group': 整组(组头手柄)
+//   - 'member': 组内某个成员(组内行手柄,只能在该组内换位)
+//   - 'item': 散项
 const dragPayload = ref(null)
 // 插入线的位置:在哪个块前面插入。null 表示不在拖动
 const dropIndex = ref(null)
+// 组内拖拽的落点:{ groupId, index }(index 是插到组内第几个可见成员之前)
+const memberDrop = ref(null)
 
-// 按下手柄:开始拖
+// 按下成员/散项手柄:开始拖
 const onHandleDragStart = (e, item) => {
   e.preventDefault()
   const g = groupOf(item)
   if (g) {
-    dragPayload.value = { type: 'group', groupId: g.id, groupName: g.name }
+    // 组内的行:只改组内顺序,不整组移动(整组要从组头横幅的手柄拖)
+    dragPayload.value = { type: 'member', name: item.name, groupId: g.id }
   } else {
     dragPayload.value = { type: 'item', name: item.name }
   }
   // 记下起点,真正的拖动判定在 document 的 mousemove 里做
   dragStart.value = { x: e.clientX, y: e.clientY, moved: false }
+}
+
+// 按下组头横幅的手柄:拖整个组
+const onGroupHeadDragStart = (e, group) => {
+  e.preventDefault()
+  dragPayload.value = { type: 'group', groupId: group.id, groupName: group.name }
+  dragStart.value = { x: e.clientX, y: e.clientY, moved: false }
+}
+
+// 组内所有成员行(只取当前可见的 DOM 行,顺序和显示一致)
+const memberRowsOf = (groupId) => {
+  const bi = displayBlocks.value.findIndex(b => b.type === 'group' && b.group.id === groupId)
+  if (bi < 0) return []
+  const box = blockEls[bi]
+  return box ? Array.from(box.querySelectorAll('.group-items > .row')) : []
+}
+
+// 组内落点:鼠标在组内第几个成员的中线上方 -> 插到它前面
+const calcMemberDropIndex = (groupId, clientY) => {
+  const rows = memberRowsOf(groupId)
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i].getBoundingClientRect()
+    if (clientY < r.top + r.height / 2) return i
+  }
+  return rows.length
+}
+
+// 松手:把成员挪到组内新位置。只改组内成员的先后,组整体位置不变。
+const dropMemberAt = (groupId, insertIdx) => {
+  const from = dragPayload.value
+  if (!from || from.type !== 'member' || from.groupId !== groupId) return
+  const g = currentGroups.value.find(x => x.id === groupId)
+  if (!g) return
+  const order = currentOrder.value.slice()
+  // 顺序数组里缺的成员(新建项等)按当前显示顺序补上,避免算丢
+  const missing = g.items.filter(n => !order.includes(n))
+  if (missing.length) {
+    const displayNames = displayItems.value.map(x => x.name)
+    for (const nm of displayNames) if (missing.includes(nm) && !order.includes(nm)) order.push(nm)
+    for (const nm of g.items) if (!order.includes(nm)) order.push(nm)
+  }
+  const members = order.filter(n => g.items.includes(n))
+  const curIdx = members.indexOf(from.name)
+  if (curIdx < 0) return
+  // 落点是"组内第几个可见成员之前"(被隐藏开关藏起来的成员不参与 DOM 测量)
+  const vis = displayItems.value.filter(x => g.items.includes(x.name)).map(x => x.name)
+  let targetIdx
+  if (insertIdx <= 0) targetIdx = 0
+  else if (insertIdx >= vis.length) targetIdx = members.length
+  else targetIdx = members.indexOf(vis[insertIdx])
+  if (targetIdx < 0) targetIdx = members.length
+  // 插到自己前后 = 没变化
+  if (targetIdx === curIdx || targetIdx === curIdx + 1) return
+  if (targetIdx > curIdx) targetIdx -= 1
+  const nextMembers = members.slice()
+  nextMembers.splice(curIdx, 1)
+  nextMembers.splice(Math.max(0, Math.min(targetIdx, nextMembers.length)), 0, from.name)
+  // 把整组(连续)放回顺序数组里的原位置
+  const firstIdx = order.findIndex(n => g.items.includes(n))
+  const beforeCount = firstIdx < 0 ? 0 : order.slice(0, firstIdx).filter(n => !g.items.includes(n)).length
+  const rest = order.filter(n => !g.items.includes(n))
+  rest.splice(Math.max(0, Math.min(beforeCount, rest.length)), 0, ...nextMembers)
+  schemeOrders.value = { ...schemeOrders.value, [currentPath.value]: rest }
+  setGroups(currentGroups.value.map(x => (x.id === g.id ? { ...x, items: nextMembers } : x)))
 }
 
 // 拖动起点。moved 用来区分"点一下"和"真的拖了"——
@@ -674,25 +756,54 @@ const onArrangeMove = (e) => {
     dragStart.value = { ...dragStart.value, moved: true }
   }
   e.preventDefault()
+  const from = dragPayload.value
+  if (from.type === 'member') {
+    // 组内成员:只在组内找落点,不参与块级插入
+    const idx = calcMemberDropIndex(from.groupId, e.clientY)
+    const g = currentGroups.value.find(x => x.id === from.groupId)
+    const vis = g ? displayItems.value.filter(x => g.items.includes(x.name)).map(x => x.name) : []
+    const curIdx = vis.indexOf(from.name)
+    memberDrop.value = curIdx >= 0 && (idx === curIdx || idx === curIdx + 1)
+      ? null
+      : { groupId: from.groupId, index: idx }
+    dropIndex.value = null
+    return
+  }
+  memberDrop.value = null
   const to = calcDropIndex(e.clientY)
-  dropIndex.value = canDropAt(dragPayload.value, to) ? to : null
+  dropIndex.value = canDropAt(from, to) ? to : null
 }
 
 const onArrangeUp = () => {
-  if (dragStart.value?.moved && dropIndex.value !== null) dropAt(dropIndex.value)
+  if (dragStart.value?.moved) {
+    if (memberDrop.value) dropMemberAt(memberDrop.value.groupId, memberDrop.value.index)
+    else if (dropIndex.value !== null) dropAt(dropIndex.value)
+  }
   dragPayload.value = null
   dragStart.value = null
   dropIndex.value = null
+  memberDrop.value = null
 }
 
 // 插入线的样式:定位到目标块的上边界,左右范围跟列表对齐
 const dropLineStyle = computed(() => {
-  if (dropIndex.value === null) return null
+  const md = memberDrop.value
+  if (!md && dropIndex.value === null) return null
   const blocks = displayBlocks.value
   // 左右范围取列表的实际位置 —— 侧边栏收/展时宽度会变,写死会错位
   const listRect = listEl.value ? listEl.value.getBoundingClientRect() : null
   const left = listRect ? Math.round(listRect.left) + 'px' : '0'
   const width = listRect ? Math.round(listRect.width) + 'px' : '100%'
+
+  // 组内成员拖拽:线画在组内成员行之间(贴目标行的上边界/最后一行下边界)
+  if (md) {
+    const rows = memberRowsOf(md.groupId)
+    if (!rows.length) return null
+    const top = md.index >= rows.length
+      ? rows[rows.length - 1].getBoundingClientRect().bottom
+      : rows[md.index].getBoundingClientRect().top
+    return { top: top + 'px', left, width }
+  }
 
   // 插在最后:贴最后一个块的下边界
   if (dropIndex.value >= blocks.length) {
@@ -1361,15 +1472,19 @@ const onMenuSelect = (key) => {
     // 分组
     case 'make-group':
       return askInput('给这一组起个名字', '新分组', (val) => {
-        makeGroup(val)
+        const g = makeGroup(val)
+        if (!g) return
         // 建完顺手选中整组,让人一眼看到"这一坨现在是一组了"
-        const g = currentGroups.value[currentGroups.value.length - 1]
-        if (g) {
-          const paths = displayItems.value
-            .filter(x => g.items.includes(x.name))
-            .map(x => x.fullPath)
-          selectedPaths.value = new Set(paths)
-        }
+        const paths = displayItems.value
+          .filter(x => g.items.includes(x.name))
+          .map(x => x.fullPath)
+        selectedPaths.value = new Set(paths)
+      }, '', (value) => {
+        // 校验不通过时弹框不关,提示显示在输入框下面
+        const name = (value || '').trim()
+        if (!name) return '组名不能为空'
+        if (currentGroups.value.some(g => g.name === name)) return `已经有叫「${name}」的分组了,换一个名字`
+        return null
       })
     // 组的移动统一走排列模式拖动，菜单里不再有整组上移下移
     // 组成员增删
@@ -1405,6 +1520,7 @@ const onMenuFormSubmit = ({ key, values }) => {
     if (!g) return
     const name = (values.name || '').trim()
     const color = (values.color || '').trim().toLowerCase()
+    if (!name || currentGroups.value.some(x => x.id !== g.id && x.name === name)) return
     setGroups(currentGroups.value.map((x) => (x.id === g.id ? { ...x, name, color } : x)))
     return
   }
@@ -1436,7 +1552,11 @@ const onGroupContextMenu = (e, group) => {
           { key: 'color', label: '颜色', kind: 'color', value: group.color, placeholder: '#4a9eff' }
         ],
         validate: (v) => {
-          if (!(v.name || '').trim()) return '组名不能为空'
+          const name = (v.name || '').trim()
+          if (!name) return '组名不能为空'
+          if (currentGroups.value.some(x => x.id !== group.id && x.name === name)) {
+            return `已经有叫「${name}」的分组了,换一个名字`
+          }
           const c = (v.color || '').trim()
           if (!HEX_RE.test(c)) return `"${c}" 不是合法的颜色值,要写成 #4a9eff 或 #4af`
           return null
@@ -2053,7 +2173,7 @@ const revealPath = async path => {
                   <span
                     class="drag-handle"
                     title="拖动调整整个组的位置"
-                    @mousedown.stop.prevent="onHandleDragStart($event, block.items[0])"
+                    @mousedown.stop.prevent="onGroupHeadDragStart($event, block.group)"
                     @click.stop
                   >⋮⋮</span>
                 </div>
