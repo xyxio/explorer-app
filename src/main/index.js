@@ -348,6 +348,14 @@ ipcMain.handle('rename', async (e, oldPath, newName) => {
 
 // 删除到回收站(可恢复)
 ipcMain.handle('trash', async (e, targetPath) => {
+    // 盘符根和虚拟节点不是可删除的文件:交给回收站只会得到一句
+    // "Failed to perform delete operation",不如直接拒绝说清楚。
+    if (!targetPath || typeof targetPath !== 'string') {
+        throw new Error('EINVAL: 路径无效')
+    }
+    if (/^[A-Za-z]:[\\/]?$/.test(targetPath) || targetPath === '::computer') {
+        throw new Error('EINVAL: 不能删除盘符,请对盘里的具体文件或文件夹操作')
+    }
     // shell.trashItem 是 Electron 的回收站接口,比 rm 安全
     await shell.trashItem(targetPath)
     return true

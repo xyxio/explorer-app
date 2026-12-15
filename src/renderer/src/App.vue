@@ -1180,7 +1180,14 @@ const explainOpError = (e, action) => {
   if (code === 'EBUSY') return '文件正被其它程序占用'
   if (code === 'ENOTEMPTY') return '文件夹不是空的'
   if (code === 'EINVAL') return String(e?.message || '').replace(/^EINVAL:\s*/, '')
-  return `${action}失败:${e?.message || e}`
+  // Electron 的 shell.trashItem 在 Windows 上失败只会给一句笼统的英文,
+  // 没有错误码可分辨。实际原因几乎都是这几类:权限不够(C:\ 根目录、
+  // 系统保护项)、文件正被占用、超过回收站容量,或者所在盘没有回收站。
+  const msg = String(e?.message || e || '')
+  if (/Failed to perform delete operation/i.test(msg)) {
+    return '无法移到回收站:可能是权限不足(如 C:\\ 根目录或系统保护文件,可尝试以管理员身份运行),或文件正被占用,或文件超过回收站容量'
+  }
+  return `${action}失败:${msg}`
 }
 
 // 执行一个文件操作,失败时写进错误条,成功返回 true

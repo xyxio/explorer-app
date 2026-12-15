@@ -368,6 +368,10 @@ const findFreeName = async (dir, name, existing) => {
 
     // 删除必须走确认框（不能点了就删）
     check('删除前有确认框', /askTrash[\s\S]{0,400}title:\s*'删除到回收站'/.test(appSrc))
+    // 回收站失败时 Electron 只给笼统英文，界面要翻译成能指导排查的中文
+    check('回收站失败有中文提示', appSrc.includes('Failed to perform delete operation'))
+    // 盘符根/虚拟节点不能交给回收站
+    check('不能删除盘符', mainSrc.includes('不能删除盘符'))
 
     // 文件变动后必须清树缓存，否则树里显示的还是旧内容
     check('变动后清空树缓存', /refreshAfterChange[\s\S]{0,200}treeOf\.value\s*=\s*\{\}/.test(appSrc))
