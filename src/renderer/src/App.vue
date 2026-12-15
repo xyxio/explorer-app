@@ -712,6 +712,7 @@ const expandedSet = ref(new Set()) // 记录哪些节点是展开的,用 Set 判
 // 加载目录(target指的是完整路径)
 const loadDir = async target => {
   if (target) currentPath.value = target // 如果用户点击了新路径(target),将'当前路径'的值更新为新路径(target)
+  if (renamingPath.value) cancelRename() // 换目录时未完成的改名直接取消
   errorMsg.value = '' // 每次主动切换目录先清掉上一条错误
   isLoading.value = true
   try {
@@ -1312,7 +1313,7 @@ const onMenuSelect = (key) => {
   }
   switch (key) {
     case 'open': return item.isDirectory ? loadDir(item.fullPath) : openItem(item)
-    case 'rename': return askRename(item)
+    case 'rename': return startRename(item)
     case 'copy': return setClipboard([item.fullPath], 'copy')
     case 'cut': return setClipboard([item.fullPath], 'move')
     case 'trash': return askTrash([item.fullPath], item.name)
@@ -1505,22 +1506,72 @@ const askCreate = kind => {
   }
 }
 
-// 重命名
-const askRename = item => {
-  modal.value = {
-    show: true,
-    kind: 'input',
-    title: '重命名',
-    message: item.name,
-    defaultValue: item.name,
-    confirmText: '重命名',
-    danger: false,
-    onConfirm: async newName => {
-      if (!newName || !newName.trim() || newName === item.name) return
-      const ok = await runOp('重命名', () => window.api.rename(item.fullPath, newName))
-      if (ok) await refreshAfterChange()
+// ===== 行内重命名 =====
+// 和 Windows 资源管理器一样:名字原地变成一个输入框,回车/点别处确认,Esc 取消。
+// 不再弹对话框 —— 改名是高频小操作,弹窗打断视觉焦点,成本远大于收益。
+const renamingPath = ref('')   // 正在改名的项的 fullPath;空串表示没有在改
+const renameValue = ref('')   // 输入框的当前内容
+const renameInputEl = ref(null) // 输入框元素,开始改名时用来聚焦和选区
+// 注意:input 写在 v-for 里,字符串 ref 会被 Vue 收集成"元素数组",
+// 对数组调 focus() 会静默抛错 —— 必须用函数式 ref 只收真实元素
+const setRenameInput = el => { renameInputEl.value = el }
+
+// 开始改名。文件夹全选,文件只选中主名(不含扩展名) —— 和系统行为一致
+const startRename = item => {
+  // 盘符和"此电脑"是虚拟节点,没有真实文件可改
+  if (isDrivePath(item.fullPath) || isComputer(item.fullPath)) return
+  renamingPath.value = item.fullPath
+  renameValue.value = item.name
+  // 输入框要等下一次渲染才存在,所以聚焦放在 nextTick 里
+  nextTick(() => {
+    const el = renameInputEl.value
+    if (!el) return
+    el.focus()
+    if (item.isDirectory) {
+      el.select()
+    } else {
+      const dot = item.name.lastIndexOf('.')
+      // dot > 0 排除 ".gitignore" 这种点开头:全选整个名字更合理
+      if (dot > 0) el.setSelectionRange(0, dot)
+      else el.select()
+    }
+  })
+}
+
+const cancelRename = () => {
+  renamingPath.value = ''
+  renameValue.value = ''
+  renameInputEl.value = null
+}
+
+const commitRename = async () => {
+  const path = renamingPath.value
+  const newName = renameValue.value.trim()
+  cancelRename()
+  // 取消(空串/没在改)或没改名字:什么都不做
+  if (!path || !newName) return
+  const item = displayItems.value.find(x => x.fullPath === path)
+  if (!item || newName === item.name) return
+  const ok = await runOp('重命名', () => window.api.rename(item.fullPath, newName))
+  if (!ok) return
+  // 排序方案和分组都按"名字"记录。不改方案的话,改名后的项会被当成
+  // 新项追加到列表末尾,还会掉出原来的组 —— 所以旧名字要同步替换。
+  const p = currentPath.value
+  const order = schemeOrders.value[p]
+  if (Array.isArray(order) && order.includes(item.name)) {
+    schemeOrders.value = { ...schemeOrders.value, [p]: order.map(n => (n === item.name ? newName : n)) }
+  }
+  const groups = schemeGroups.value[p]
+  if (Array.isArray(groups) && groups.some(g => g.items.includes(item.name))) {
+    schemeGroups.value = {
+      ...schemeGroups.value,
+      [p]: groups.map(g =>
+        g.items.includes(item.name) ? { ...g, items: g.items.map(n => (n === item.name ? newName : n)) } : g
+      )
     }
   }
+  saveScheme()
+  await refreshAfterChange()
 }
 
 // 删除到回收站
@@ -1931,7 +1982,20 @@ const revealPath = async path => {
                         <circle cx="11.4" cy="10.4" r="0.85" fill="var(--bg)" opacity="0.85" />
                       </svg>
                       <span v-else class="icon-emoji">{{ item.isDirectory ? '📁' : '📄' }}</span>
-                      <span class="name-text">{{ item.name }}</span>
+                      <input
+                        v-if="renamingPath === item.fullPath"
+                        :ref="setRenameInput"
+                        v-model="renameValue"
+                        class="rename-input"
+                        @click.stop
+                        @dblclick.stop
+                        @mousedown.stop
+                        @contextmenu.stop
+                        @keydown.enter.prevent="commitRename"
+                        @keydown.esc.prevent="cancelRename"
+                        @blur="commitRename"
+                      />
+                      <span v-else class="name-text">{{ item.name }}</span>
                     </span>
                     <span class="col-size">{{ sizeLabel(item) }}</span>
                     <span class="col-time">{{ formatTime(item.mtime) }}</span>
@@ -1976,7 +2040,20 @@ const revealPath = async path => {
                     <circle cx="11.4" cy="10.4" r="0.85" fill="var(--bg)" opacity="0.85" />
                   </svg>
                   <span v-else class="icon-emoji">{{ block.item.isDirectory ? '📁' : '📄' }}</span>
-                  <span class="name-text">{{ block.item.name }}</span>
+                  <input
+                    v-if="renamingPath === block.item.fullPath"
+                    :ref="setRenameInput"
+                    v-model="renameValue"
+                    class="rename-input"
+                    @click.stop
+                    @dblclick.stop
+                    @mousedown.stop
+                    @contextmenu.stop
+                    @keydown.enter.prevent="commitRename"
+                    @keydown.esc.prevent="cancelRename"
+                    @blur="commitRename"
+                  />
+                  <span v-else class="name-text">{{ block.item.name }}</span>
                 </span>
                 <span class="col-size">{{ sizeLabel(block.item) }}</span>
                 <span class="col-time">{{ formatTime(block.item.mtime) }}</span>
@@ -2794,6 +2871,21 @@ button:disabled {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+/* 行内重命名输入框:盖在名字的位置上,尺寸贴着行高,
+   边框用强调色让"正在编辑"一眼可辨 */
+.rename-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 12px;
+  padding: 0 3px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+  user-select: text;
 }
 /* 名字单独包一层,才能在 flex 里正确省略而不是把图标挤走 */
 .file-list .name-text {

@@ -268,6 +268,19 @@ const findFreeName = async (dir, name, existing) => {
     const appSrc = readFileSync('src/renderer/src/App.vue', 'utf8')
     const modalSrc = readFileSync('src/renderer/src/Modal.vue', 'utf8')
     const menuSrc = readFileSync('src/renderer/src/ContextMenu.vue', 'utf8')
+    // 行内重命名:名字原地变输入框,不再弹对话框
+    check('重命名走行内编辑', appSrc.includes('const startRename ='))
+    check('行内输入框样式', /\.rename-input[\s,{]/.test(appSrc))
+    check('重命名不再弹窗', appSrc.includes('renamingPath'))
+    check('回车提交', appSrc.includes('@keydown.enter.prevent="commitRename"'))
+    check('Esc 取消', appSrc.includes('@keydown.esc.prevent="cancelRename"'))
+    check('失焦也提交', appSrc.includes('@blur="commitRename"'))
+    check('文件只选主名', appSrc.includes('item.name.lastIndexOf'))
+    // 改名后同步排序方案里的旧名字,否则改名项会被当成新项追加到末尾、掉出原组
+    check('改名同步排序方案', appSrc.includes('schemeOrders.value = { ...schemeOrders.value, [p]: order.map'))
+    check('改名同步分组', appSrc.includes('g.items.includes(item.name)'))
+    // 输入框在 v-for 里,字符串 ref 会被收成数组导致 focus 静默失败,必须用函数式 ref
+    check('输入框用函数式 ref', appSrc.includes(':ref="setRenameInput"'))
     check('渲染层读取启动路径', appSrc.includes('window.api.startupPath()'))
 
     // 全局禁止选中文字：容器层也要设，否则在树里按下鼠标往外拖会产生跨元素选区，
