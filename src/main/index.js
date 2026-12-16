@@ -4,7 +4,7 @@
 // shell 操作系统的命令行外壳
 // Menu 应用菜单。不主动设置的话 Electron 会挂上一套默认菜单
 // (File/Edit/View/Window),那是给调试用的,不该出现在成品界面里
-import {app,BrowserWindow,ipcMain,shell,Menu} from 'electron'
+import {app,BrowserWindow,ipcMain,shell,Menu,clipboard} from 'electron'
 // node: 前缀表示这是node内置模块,不用去node_modules里找
 // join用于路径拼接
 // dirname具体到路径而不是文件名(即取上一级)
@@ -615,6 +615,13 @@ ipcMain.handle('needs-admin', async (e, paths) => {
     if (needsAdminCache.size > 300) needsAdminCache.clear()
     needsAdminCache.set(key, { ...result, at: Date.now() })
     return result
+})
+
+// 读/写系统剪贴板(地址栏右键菜单用)
+ipcMain.handle('clipboard-read', () => clipboard.readText())
+ipcMain.handle('clipboard-write', (e, text) => {
+    clipboard.writeText(String(text ?? ''))
+    return true
 })
 
 // ==================== 文件操作 ====================

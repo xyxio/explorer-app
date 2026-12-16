@@ -360,6 +360,13 @@ const findFreeName = async (dir, name, existing) => {
     // 开关型菜单项(时间方式)不走 case 分支:onMenuToggleSelect 里按前缀处理
     const toggleHandled = uniqKeys.filter(k => appSrc.includes(`key.startsWith('${k.split('-')[0]}-')`))
     const missingHandlers = uniqKeys.filter(k => !appSrc.includes(`case '${k}'`) && !toggleHandled.includes(k))
+    // 地址栏右键菜单:剪切/复制/粘贴/全选
+    check('地址栏右键有菜单', appSrc.includes('const onPathContextMenu =') && appSrc.includes("key: 'path-copy'"))
+    check('地址栏菜单四项齐全', appSrc.includes("'path-cut'") && appSrc.includes("'path-copy'") && appSrc.includes("'path-paste'") && appSrc.includes("'path-selectall'"))
+    check('右键时输入框失焦被保护', appSrc.includes('const onPathBlur =') && appSrc.includes('if (pathMenuOpen.value) return'))
+    check('菜单关闭区分是否执行过动作', appSrc.includes('const onMenuClose =') && appSrc.includes('if (!pathMenuActed.value) cancelEditPath()'))
+    check('粘贴读剪贴板', appSrc.includes('clipboardReadText().then(text => splicePathInput(text'))
+    check('preload 暴露剪贴板读写', preloadSrc.includes('clipboardReadText') && preloadSrc.includes('clipboardWriteText'))
     check('右键菜单每个项都有处理分支', missingHandlers.length === 0,
         missingHandlers.length ? '缺:' + missingHandlers.join(',') : `共 ${uniqKeys.length} 项`)
 

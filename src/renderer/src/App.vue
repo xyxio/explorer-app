@@ -1323,6 +1323,61 @@ const cancelEditPath = () => {
   pathInput.value = currentPath.value
 }
 
+// ---- 地址栏右键菜单(剪切/复制/粘贴/全选) ----
+// 输入框的 blur 会取消编辑态,而点菜单项必然先失焦 ——
+// 所以右键打开菜单时挂一个标志,失焦处理看到标志就先不取消;
+// 菜单关闭时:执行过动作的把焦点还回输入框,没执行过的当"点外面"取消编辑。
+const pathMenuOpen = ref(false)
+const pathMenuActed = ref(false)
+
+// 右键地址栏输入框
+const onPathContextMenu = (e) => {
+  const el = pathInputEl.value
+  if (!el) return
+  e.preventDefault()
+  e.stopPropagation()
+  const hasSel = el.selectionStart !== el.selectionEnd
+  pathMenuOpen.value = true
+  pathMenuActed.value = false
+  menuTarget.value = null
+  groupTarget.value = null
+  menuPos.value = { x: e.clientX, y: e.clientY }
+  menuItems.value = [
+    { key: 'path-cut', label: '剪切', disabled: !hasSel },
+    { key: 'path-copy', label: '复制', disabled: !hasSel },
+    { key: 'path-paste', label: '粘贴' },
+    { key: 'path-selectall', label: '全选', disabled: !el.value }
+  ]
+  menuShow.value = true
+  // 剪贴板是异步读的:菜单先弹出,内容回来后再置灰"粘贴"(空剪贴板没意义)
+  window.api.clipboardReadText().then(text => {
+    if (!menuShow.value) return
+    const it = menuItems.value.find(x => x.key === 'path-paste')
+    if (it) it.disabled = !text
+  }).catch(() => {})
+}
+
+// 把文本替换进输入框当前选区,并把光标落在替换内容之后
+const splicePathInput = (text) => {
+  const el = pathInputEl.value
+  if (!el) return
+  const start = el.selectionStart ?? el.value.length
+  const end = el.selectionEnd ?? start
+  const v = el.value
+  pathInput.value = v.slice(0, start) + text + v.slice(end)
+  nextTick(() => {
+    el.focus()
+    const pos = start + text.length
+    el.setSelectionRange(pos, pos)
+  })
+}
+
+// 失焦:菜单开着就先不取消编辑态(见 onPathContextMenu 的说明)
+const onPathBlur = () => {
+  if (pathMenuOpen.value) return
+  cancelEditPath()
+}
+
 // ===== 目录树全展开/全折叠 =====
 const treeBusy = ref(false) // 全展开可能读很多目录,期间禁用按钮
 
@@ -1670,9 +1725,37 @@ const offerElevateForHidden = (paths, hide) => {
   )
 }
 
+// 菜单统一关闭处理:地址栏菜单没执行过动作 = 用户点了外面,
+// 输入框已经失焦,按原行为取消编辑态(恢复面包屑)
+const onMenuClose = () => {
+  menuShow.value = false
+  if (pathMenuOpen.value) {
+    pathMenuOpen.value = false
+    if (!pathMenuActed.value) cancelEditPath()
+    pathMenuActed.value = false
+  }
+}
+
 const onMenuSelect = (key) => {
   const item = menuTarget.value
   menuShow.value = false
+  // 地址栏输入框的右键菜单:操作完把焦点还回输入框,编辑态继续
+  if (key.startsWith('path-')) {
+    const el = pathInputEl.value
+    if (!el) return
+    pathMenuActed.value = true
+    if (key === 'path-cut' || key === 'path-copy') {
+      const sel = el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0)
+      if (!sel) return
+      window.api.clipboardWriteText(sel)
+      if (key === 'path-cut') splicePathInput('')
+    } else if (key === 'path-paste') {
+      window.api.clipboardReadText().then(text => splicePathInput(text || '')).catch(() => {})
+    } else if (key === 'path-selectall') {
+      nextTick(() => { el.focus(); el.select() })
+    }
+    return
+  }
   // "选一个组"的菜单项:key 形如 pick-group:g1
   if (key.startsWith('pick-group:')) {
     const gid = key.slice('pick-group:'.length)
@@ -2285,7 +2368,8 @@ const revealPath = async path => {
             type="text"
             @keydown.enter="commitPath"
             @keydown.esc="cancelEditPath"
-            @blur="cancelEditPath"
+            @blur="onPathBlur"
+            @contextmenu.stop.prevent="onPathContextMenu"
             ref="pathInputEl"
             autofocus
           />
@@ -2627,7 +2711,7 @@ const revealPath = async path => {
       @select="onMenuSelect"
       @toggle-select="onMenuToggleSelect"
       @form-submit="onMenuFormSubmit"
-      @close="menuShow = false"
+      @close="onMenuClose"
     />
 
     <!-- 通用模态框:输入名字 / 确认删除 / 选择冲突处理 -->
