@@ -1028,7 +1028,7 @@ const findFreeName = async (dir, name, existing) => {
     check('preload 暴露 needsAdmin', preloadSrc.includes('needsAdmin'))
     check('菜单打开后异步补盾牌', appSrc.includes('const markAdminShield =') && appSrc.includes('markAdminShield(') && appSrc.includes('window.api.needsAdmin'))
     check('已是管理员不再预检', /const markAdminShield = async[\s\S]{0,200}isAdmin\.value\) return/)
-    check('备注菜单只给文件夹', appSrc.includes('if (item.isDirectory && !isDrivePath(item.fullPath) && !isComputer(item.fullPath))'))
+    check('文件和文件夹都能加备注', appSrc.includes('if (!isDrivePath(item.fullPath) && !isComputer(item.fullPath))'))
     check('备注有处理分支', appSrc.includes("case 'note-edit': return editNote(item)"))
     check('初始化读取备注', appSrc.includes('await loadNotes()'))
     check('列表渲染备注', appSrc.includes('class="item-note"'))

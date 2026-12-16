@@ -249,14 +249,14 @@ const saveNotes = async (next) => {
   }
 }
 
-// 某个文件夹的备注(没有就空串)
+// 某个文件夹/文件的备注(没有就空串)
 const noteOf = item => (item && typeof item.fullPath === 'string' ? notes.value[item.fullPath] || '' : '')
 
-// 右键文件夹 -> 备注:弹输入框,留空保存 = 清除备注
+// 右键文件夹/文件 -> 备注:弹输入框,留空保存 = 清除备注
 const editNote = item => {
-  if (!item || !item.isDirectory) return
+  if (!item || typeof item.fullPath !== 'string') return
   const old = noteOf(item)
-  askInput('文件夹备注', old, async (value) => {
+  askInput('备注', old, async (value) => {
     const text = (value || '').trim()
     const next = { ...notes.value }
     if (text) next[item.fullPath] = text
@@ -1764,8 +1764,9 @@ const onItemContextMenu = (e, item) => {
       }
     })
   }
-  // 文件夹可以加备注(GitHub 仓库描述那样跟在名字后面)
-  if (item.isDirectory && !isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {
+  // 文件和文件夹都能加备注(GitHub 仓库描述那样跟在名字后面);
+  // 盘符和"此电脑"是虚拟节点,没有真实路径可挂备注
+  if (!isDrivePath(item.fullPath) && !isComputer(item.fullPath)) {
     base.push({ key: 'note-edit', label: noteOf(item) ? '修改备注' : '添加备注' })
   }
   // 是组成员 -> 给"移出分组";不是组成员且有别的组 -> 给"加入分组"
