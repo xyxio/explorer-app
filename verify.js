@@ -556,7 +556,7 @@ const findFreeName = async (dir, name, existing) => {
     check('至少保留一套方案', appSrc.includes('至少要保留一套排序方案'))
     // 新建方案要把当前排序复制过去当起点。
     // 注意要深拷贝：schemeOrders 是 Vue 响应式代理，直接过 IPC 会克隆失败
-    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain, \{ \.\.\.showFlags\.value, timeMode: timeMode\.value, sizeMode: sizeMode\.value \}\)/.test(appSrc))
+    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain, \{ \.\.\.showFlags\.value, timeMode: timeMode\.value, sizeMode: sizeMode\.value, previewMeta: \{ \.\.\.previewMeta\.value \} \}\)/.test(appSrc))
     check('过 IPC 前先深拷贝', appSrc.includes('JSON.parse(JSON.stringify(schemeOrders.value'))
     // 一个方案都没有时自动建"默认"，免得界面空白
     check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {}, {}, {})"))
@@ -766,7 +766,7 @@ const findFreeName = async (dir, name, existing) => {
     check('有预览目标计算', appSrc.includes('const previewTarget = computed('))
     // 只在"恰好一个文件夹"时显示
     check('多选时不预览', appSrc.includes('selectedPaths.value.size !== 1'))
-    check('文件不预览', appSrc.includes('if (!one || !one.isDirectory) return null'))
+    check('二进制文件不预览', appSrc.includes('if (one.isDirectory || isImageFile(one) || isTextFile(one)) return one') && appSrc.includes('return null'))
     check('选中变化触发重读', appSrc.includes('watch(') && appSrc.includes('previewTarget.value?.fullPath'))
     // 预览用和主列表一样的过滤开关
     check('预览尊重过滤开关', /readDir\(p, \{[\s\S]{0,200}hidden: showFlags\.value\.hidden/.test(appSrc))
@@ -779,8 +779,8 @@ const findFreeName = async (dir, name, existing) => {
     check('有横向容器', appSrc.includes('class="list-row"'))
     check('横向容器横排', /\.list-row[\s\S]{0,150}flex-direction: row/.test(appSrc))
     check('.list 保持纵向', /\.list \{[\s\S]{0,200}flex-direction: column/.test(appSrc))
-    // 列表宽度上限半屏，避免窗口很宽时列被拉到最右边
-    check('列表宽度上限半屏', /\.list-body \{[\s\S]{0,200}max-width: 50vw/.test(appSrc))
+    // 列表上限改为 3/4 屏：名称列(含备注)更宽，预览栏留 1/4
+    check('列表宽度上限3/4屏', /\.list-body \{[\s\S]{0,200}max-width: 75vw/.test(appSrc))
     // ===== 预览栏显示分组 =====
     check('有通用建块函数', appSrc.includes('const buildBlocks = (list, groups)'))
     check('有通用聚拢函数', appSrc.includes('const pullGroupsFor = (sorted, groups)'))
@@ -992,8 +992,37 @@ const findFreeName = async (dir, name, existing) => {
     check('递归统计有超时保险', mainSrc.includes('DIR_SIZE_TIMEOUT_MS') && mainSrc.includes('DIR_SIZE_MAX_ENTRIES'))
     check('递归跳过符号链接', mainSrc.includes('isSymbolicLink'))
     check('大小统计有缓存', mainSrc.includes('dirSizeCache'))
+    check('大小表落盘 sizes.json', mainSrc.includes("join(PROGRAM_DIR, 'sizes.json')"))
+    check('指纹含 childCount', mainSrc.includes('meta.childCount === hit.childCount'))
+    check('统计完成防抖写盘', mainSrc.includes('const saveSizesTable =') && mainSrc.includes('sizesSaveTimer'))
+    check('有 sizes-prewarm 通道', mainSrc.includes("ipcMain.handle('sizes-prewarm'"))
+    check('预热并发压到 2', mainSrc.includes('Math.min(2, queue.length)'))
+    check('浏览目录后预热子目录', appSrc.includes('window.api.sizesPrewarm?.(subdirs)'))
+    check('有 read-text 通道', mainSrc.includes("ipcMain.handle('read-text'"))
+    check('文本读取有大小上限', mainSrc.includes('512KB'))
+    check('二进制文件被拒绝', mainSrc.includes('EBADMSG'))
+    check('大小统计有缓存', mainSrc.includes('dirSizeCache'))
     check('preload 暴露 dirSizes', preloadSrc.includes('dirSizes'))
-    check('列表变化触发统计', appSrc.includes('watch([sizeMode, displayItems]') && appSrc.includes('requestDirSizes'))
+    check('preload 暴露 sizesPrewarm', preloadSrc.includes('sizesPrewarm'))
+    check('preload 暴露 readText', preloadSrc.includes('readText'))
+    check('preload 暴露 dirSizes', preloadSrc.includes('dirSizes'))
+    check('列表变化触发统计', /watch\(\[sizeMode, displayItems, previewItems, previewMeta\]/.test(appSrc) && appSrc.includes('requestDirSizes'))
+    check('相对时间右对齐', appSrc.includes("'time-right': timeMode === 'relative'") && appSrc.includes('.time-right {'))
+    // 预览栏增强:文件预览 + 元信息配置 + 后台预热
+    check('预览目标含可预览文件', appSrc.includes('isImageFile(one) || isTextFile(one)'))
+    check('图片白名单正则', appSrc.includes('IMAGE_FILE_RE') && appSrc.includes('webp'))
+    check('文本白名单正则', appSrc.includes('TEXT_FILE_RE') && appSrc.includes('.gitignore'))
+    check('图片预览用 file URL', appSrc.includes('previewImageUrl') && appSrc.includes('file:///'))
+    check('文本预览读内容', appSrc.includes('window.api.readText(') && appSrc.includes('class="preview-text"'))
+    check('文件预览有错误提示', appSrc.includes('previewFileError'))
+    check('截断提示与大小脚注', appSrc.includes('preview-text-foot') && appSrc.includes('内容过长已截断'))
+    check('预览元信息配置状态', appSrc.includes('const previewMeta = ref({ note: true, size: false, time: false })'))
+    check('预览栏可右键唤菜单', appSrc.includes('const onPreviewContextMenu =') && appSrc.includes("@contextmenu.prevent=\"onPreviewContextMenu\""))
+    check('元信息三个独立开关', appSrc.includes("'pv-note'") && appSrc.includes("'pv-size'") && appSrc.includes("'pv-time'"))
+    check('元信息开关走 toggle-select', appSrc.includes("key.startsWith('pv-')"))
+    check('预览条目渲染备注/大小/时间', appSrc.includes('previewItemNote') && appSrc.includes('previewItemSize') && appSrc.includes('previewItemTime'))
+    check('预览条目备注超长省略', appSrc.includes('.preview-item-note {') && appSrc.includes('text-overflow: ellipsis'))
+    check('预览大小纳入统计', appSrc.includes("previewMeta.value.size && previewTarget.value?.isDirectory"))
     check('相对时间右对齐', appSrc.includes("'time-right': timeMode === 'relative'") && appSrc.includes('.time-right {'))
     check('预检结果有缓存', mainSrc.includes('needsAdminCache'))
     check('preload 暴露 needsAdmin', preloadSrc.includes('needsAdmin'))

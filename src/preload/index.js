@@ -48,6 +48,10 @@ contextBridge.exposeInMainWorld('api',{
     needsAdmin: (paths) => ipcRenderer.invoke('needs-admin', paths),
     // 批量递归统计文件夹大小:{ 路径: 字节数或 null(超时/读不了) }
     dirSizes: (paths) => ipcRenderer.invoke('dir-sizes', paths),
+    // 后台预热文件夹大小(不等待结果,纯提前算)
+    sizesPrewarm: (paths) => ipcRenderer.invoke('sizes-prewarm', paths),
+    // 读文本文件给预览栏:{ text, truncated, size }
+    readText: (targetPath) => ipcRenderer.invoke('read-text', targetPath),
     // 系统剪贴板读写(地址栏右键菜单用)。
     // 沙箱化 preload 里没有 clipboard 模块,走主进程 IPC
     clipboardReadText: () => ipcRenderer.invoke('clipboard-read'),

@@ -131,7 +131,7 @@ const saveScheme = async () => {
     // 同 newScheme:响应式代理不能直接过 IPC,先转成普通对象
     const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
     const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-    const show = { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value }
+    const show = { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value, previewMeta: { ...previewMeta.value } }
     await window.api.ordersWrite(schemeName.value, orders, groups, show)
   } catch (e) {
     errorMsg.value = `保存排序失败:${explainError(e)}`
@@ -148,6 +148,7 @@ const loadScheme = async (name) => {
       schemeGroups.value = {}
       timeMode.value = 'absolute'
       sizeMode.value = 'count'
+      previewMeta.value = { note: true, size: false, time: false }
     } else {
       // 防御:值必须是字符串数组
       const clean = {}
@@ -181,6 +182,9 @@ const loadScheme = async (name) => {
       timeMode.value = sh.timeMode === 'relative' ? 'relative' : 'absolute'
       // 大小显示方式同理 → 项数
       sizeMode.value = sh.sizeMode === 'bytes' ? 'bytes' : 'count'
+      // 预览栏元信息配置(老方案没有 → 默认只显示备注)
+      const pm = sh.previewMeta && typeof sh.previewMeta === 'object' ? sh.previewMeta : {}
+      previewMeta.value = { note: pm.note !== false, size: pm.size === true, time: pm.time === true }
     }
     schemeName.value = name
   } catch (e) {
@@ -190,6 +194,7 @@ const loadScheme = async (name) => {
     showFlags.value = { hidden: false, system: false, dot: false }
     timeMode.value = 'absolute'
     sizeMode.value = 'count'
+    previewMeta.value = { note: true, size: false, time: false }
     schemeName.value = name
   }
 }
@@ -288,7 +293,7 @@ const newScheme = () => {
       // 直接塞进 IPC 会在结构化克隆那一步失败(代理对象不能跨进程传)。
       const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
       const gplain = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-      await window.api.ordersWrite(n, plain, gplain, { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value })
+      await window.api.ordersWrite(n, plain, gplain, { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value, previewMeta: { ...previewMeta.value } })
       await refreshSchemes(n)
     } catch (e) {
       errorMsg.value = `新建方案失败:${explainError(e)}`
@@ -364,7 +369,7 @@ const renameScheme = async (oldName, newName) => {
   try {
     const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
     const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-    await window.api.ordersWrite(newName, orders, groups, { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value })
+    await window.api.ordersWrite(newName, orders, groups, { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value, previewMeta: { ...previewMeta.value } })
     await window.api.ordersDelete(oldName)
     await refreshSchemes(newName)
     await loadDir()
@@ -914,6 +919,12 @@ const loadDir = async target => {
     if (list) await revealPath(currentPath.value) // 读成功了才同步树;失败了树保持原样
     // 新目录第一次进来时落一份排序基线,让第一次上移/下移有据可依
     if (list && list.length) ensureOrderBaseline()
+    // 后台预热:把直接子目录的大小提前算好(磁盘缓存表,并发 2 不抢 IO)。
+    // 等用户切到"占用大小"模式时大多已经算完,秒出
+    if (list && list.length) {
+      const subdirs = list.filter(x => x.isDirectory && !isDrivePath(x.fullPath)).map(x => x.fullPath)
+      if (subdirs.length) window.api.sizesPrewarm?.(subdirs).catch(() => {})
+    }
   } finally {
     isLoading.value = false
   }
@@ -993,20 +1004,65 @@ const selectedItems = computed(() =>
 )
 
 // ===== 右侧预览栏 =====
-// 选中"恰好一个文件夹"时,右边显示它里面有什么。
-// 选中文件或多选时隐藏 —— 文件没有"内部",多选也没什么可预览的,
-// 与其显示一堆信息不如让出空间。
+// 选中"恰好一个文件夹"时显示它里面的内容(可选带备注/大小/时间);
+// 选中的是"图片或文本文件"时直接预览内容;其它二进制格式不预览,
+// 多选时隐藏 —— 与其显示一堆信息不如让出空间。
 const previewItems = ref([]) // 预览文件夹里的条目
 const previewLoading = ref(false)
 const previewError = ref('')
 
-// 当前要预览的项:只有一个选中项、而且是文件夹,才给值
+// 哪些文件能预览:图片直接渲染;文本按扩展名白名单 + 内容校验
+const IMAGE_FILE_RE = /\.(png|jpe?g|gif|bmp|webp|ico|svg)$/i
+const TEXT_FILE_RE = /\.(txt|md|markdown|json|js|mjs|cjs|ts|jsx|tsx|vue|html?|css|scss|less|xml|yml|yaml|csv|ini|cfg|conf|log|py|java|c|h|cpp|hpp|cs|go|rs|rb|php|sh|bat|ps1|psm1|sql|toml|properties|env|gitignore|lrc|srt)$/i
+const isImageFile = it => it && !it.isDirectory && IMAGE_FILE_RE.test(it.name)
+const isTextFile = it => it && !it.isDirectory && TEXT_FILE_RE.test(it.name)
+
+// 当前要预览的项:唯一选中,且是文件夹或可预览文件,才给值
 const previewTarget = computed(() => {
   if (selectedPaths.value.size !== 1) return null
   const one = selectedItems.value[0]
-  if (!one || !one.isDirectory) return null
-  return one
+  if (!one) return null
+  if (one.isDirectory || isImageFile(one) || isTextFile(one)) return one
+  return null
 })
+
+// 文件预览的内容状态
+const previewText = ref('') // 文本内容
+const previewTextInfo = ref(null) // { truncated, size }
+const previewTextLoading = ref(false)
+const previewFileError = ref('')
+
+// 图片的 file:// 地址(页面本身是 file://,同源加载没问题)
+const previewImageUrl = computed(() => {
+  if (!previewTarget.value || !isImageFile(previewTarget.value)) return null
+  return encodeURI('file:///' + previewTarget.value.fullPath.replace(/\\/g, '/'))
+})
+
+// 文本文件:选中项变化时读内容(主进程有大小/二进制校验)
+watch(
+  () => previewTarget.value?.fullPath,
+  async (p) => {
+    previewText.value = ''
+    previewTextInfo.value = null
+    previewFileError.value = ''
+    const one = previewTarget.value
+    if (!p || !one || !isTextFile(one)) return
+    previewTextLoading.value = true
+    try {
+      const r = await window.api.readText(p)
+      if (previewTarget.value?.fullPath === p) {
+        previewText.value = r.text
+        previewTextInfo.value = { truncated: r.truncated, size: r.size }
+      }
+    } catch (e) {
+      if (previewTarget.value?.fullPath === p) {
+        previewFileError.value = explainOpError(e, '预览')
+      }
+    } finally {
+      if (previewTarget.value?.fullPath === p) previewTextLoading.value = false
+    }
+  }
+)
 
 // 预览文件夹自己的分组(来自方案文件的 groups[目标路径])
 // 和它的排序一样,跟着方案走 —— 切方案时预览里的分组也会跟着变
@@ -1069,7 +1125,33 @@ watch(
   }
 )
 
-// 预览列表只显示名字和图标就够,不需要大小/时间那些列
+// 预览条目要显示哪些附加信息:备注/大小/修改时间,右键预览栏切换。
+// 默认只显示备注(存在时);配置随方案存,和 timeMode/sizeMode 一套机制
+const previewMeta = ref({ note: true, size: false, time: false })
+
+// 右键预览栏:三个独立开关
+const onPreviewContextMenu = (e) => {
+  e.preventDefault()
+  e.stopPropagation()
+  menuTarget.value = null
+  groupTarget.value = null
+  menuPos.value = { x: e.clientX, y: e.clientY }
+  menuItems.value = [
+    { key: 'pv-note', toggle: { label: '显示备注', checked: previewMeta.value.note === true } },
+    { key: 'pv-size', toggle: { label: '显示大小', checked: previewMeta.value.size === true } },
+    { key: 'pv-time', toggle: { label: '显示修改时间', checked: previewMeta.value.time === true } }
+  ]
+  menuShow.value = true
+}
+
+// 预览条目的元信息文字(按配置拼,没有就不显示)
+const previewItemNote = it => (previewMeta.value.note ? noteOf(it) : '')
+const previewItemSize = it => {
+  if (!previewMeta.value.size) return ''
+  if (it.isDirectory) return sizeLabel(it)
+  return it.size === null || it.size === undefined ? '-' : formatSize(it.size)
+}
+const previewItemTime = it => (previewMeta.value.time ? formatTime(it.mtime) : '')
 
 // ===== 框选 =====
 // 在列表空白处按下左键拖拽,画一个矩形,和矩形相交的项就选中。
@@ -1265,11 +1347,15 @@ const sizeLabel = item => {
   return formatSize(item.size)
 }
 
-// "占用大小"模式下,把当前列表里还没统计过的文件夹送去主进程递归统计
+// "占用大小"模式下,把当前列表(以及开了"显示大小"的预览列表)里
+// 还没统计过的文件夹送去主进程递归统计
 const pendingSizeDirs = new Set() // 防抖:同一批别重复发
 const requestDirSizes = async () => {
-  if (sizeMode.value !== 'bytes') return
-  const need = displayItems.value
+  const wantBytes = sizeMode.value === 'bytes' || (previewMeta.value.size && previewTarget.value?.isDirectory)
+  if (!wantBytes) return
+  const candidates = [...displayItems.value]
+  if (previewMeta.value.size && previewTarget.value?.isDirectory) candidates.push(...previewItems.value)
+  const need = candidates
     .filter(x => x.isDirectory && isDrivePath(x.fullPath) === false && isComputer(x.fullPath) === false)
     .map(x => x.fullPath)
     .filter(p => !Object.prototype.hasOwnProperty.call(dirSizes.value, p) && !pendingSizeDirs.has(p))
@@ -1289,8 +1375,8 @@ const requestDirSizes = async () => {
   }
 }
 
-// 模式切到 bytes / 列表变化(切目录、刷新)时触发统计
-watch([sizeMode, displayItems], () => { requestDirSizes() }, { immediate: false })
+// 模式切到 bytes / 列表变化(切目录、刷新、预览项变化)时触发统计
+watch([sizeMode, displayItems, previewItems, previewMeta], () => { requestDirSizes() }, { immediate: false })
 
 // 切换"大小"显示方式;随方案一起存
 const setSizeMode = (mode) => {
@@ -1733,6 +1819,18 @@ const onTreeBlankContextMenu = (e) => {
 // 菜单内嵌开关按钮的点击(隐藏开关 / 时间方式)。点开关不关菜单:
 // 状态就地翻转,操作在后台执行,失败把开关翻回来并在错误条说明
 const onMenuToggleSelect = async (key) => {
+  // 预览栏元信息开关:三个独立开关,点了就翻 + 存方案
+  if (key.startsWith('pv-')) {
+    const field = key === 'pv-note' ? 'note' : key === 'pv-size' ? 'size' : key === 'pv-time' ? 'time' : null
+    if (!field) return
+    const next = { ...previewMeta.value, [field]: !previewMeta.value[field] }
+    previewMeta.value = next
+    saveScheme()
+    for (const it of menuItems.value) {
+      if (it.toggle && it.key === key) it.toggle.checked = next[field]
+    }
+    return
+  }
   // "大小"列显示方式:两个互斥开关,点谁谁亮
   if (key.startsWith('size-')) {
     const mode = key === 'size-bytes' ? 'bytes' : 'count'
@@ -2729,20 +2827,38 @@ const revealPath = async path => {
           <div class="blank-filler" @contextmenu.prevent="onBlankContextMenu"></div>
         </div>
 
-        <!-- 右侧预览栏:选中"恰好一个文件夹"时显示它里面有什么。
-             选中文件或多选时不显示,让出空间。 -->
-        <aside v-if="previewTarget" class="preview">
+        <!-- 右侧预览栏:文件夹显示内容清单(可配置备注/大小/时间),
+             图片/文本文件直接预览内容;右键预览栏改配置 -->
+        <aside v-if="previewTarget" class="preview" @contextmenu.prevent="onPreviewContextMenu">
           <div class="preview-head">
             <span class="preview-title" :title="previewTarget.fullPath">{{ previewTarget.name }}</span>
-            <span class="preview-count">
+            <span v-if="previewTarget.isDirectory" class="preview-count">
               {{ previewLoading ? '…' : previewError ? '' : previewItems.length + ' 项' }}
             </span>
           </div>
-          <div v-if="noteOf(previewTarget)" class="preview-note" :title="noteOf(previewTarget)">{{ noteOf(previewTarget) }}</div>
-          <div v-if="previewLoading" class="preview-tip">读取中…</div>
-          <div v-else-if="previewError" class="preview-tip">{{ previewError }}</div>
-          <div v-else-if="previewItems.length === 0" class="preview-tip">文件夹是空的</div>
-          <div v-else class="preview-list">
+          <div v-if="previewTarget.isDirectory && noteOf(previewTarget)" class="preview-note" :title="noteOf(previewTarget)">{{ noteOf(previewTarget) }}</div>
+
+          <!-- 文件预览:图片直接渲染,文本按行显示 -->
+          <template v-if="!previewTarget.isDirectory">
+            <div v-if="previewImageUrl" class="preview-image-wrap">
+              <img :src="previewImageUrl" class="preview-image" :alt="previewTarget.name" />
+            </div>
+            <template v-else>
+              <div v-if="previewTextLoading" class="preview-tip">读取中…</div>
+              <div v-else-if="previewFileError" class="preview-tip">{{ previewFileError }}</div>
+              <pre v-else class="preview-text">{{ previewText }}</pre>
+              <div v-if="previewTextInfo" class="preview-text-foot">
+                {{ previewTextInfo.truncated ? '内容过长已截断，' : '' }}{{ formatSize(previewTextInfo.size) }}
+              </div>
+            </template>
+          </template>
+
+          <!-- 文件夹内容清单 -->
+          <template v-else>
+            <div v-if="previewLoading" class="preview-tip">读取中…</div>
+            <div v-else-if="previewError" class="preview-tip">{{ previewError }}</div>
+            <div v-else-if="previewItems.length === 0" class="preview-tip">文件夹是空的</div>
+            <div v-else class="preview-list">
             <!-- 按块渲染:组显示成带颜色的框 + 组名,散项单独一行。
                  和主列表共用 buildBlocks,分组的表现一致 -->
             <template v-for="(block, bi) in previewBlocks" :key="bi">
@@ -2762,21 +2878,22 @@ const revealPath = async path => {
                   <img v-if="it.icon" :src="it.icon" width="16" height="16" class="icon" />
                   <span v-else class="icon-emoji">{{ it.isDirectory ? '📁' : '📄' }}</span>
                   <span class="preview-name">{{ it.name }}</span>
-                  <span v-if="it.isDirectory && it.childCount != null" class="preview-meta">
-                    {{ it.childCount }} 项
-                  </span>
+                  <span v-if="previewItemNote(it)" class="preview-item-note" :title="previewItemNote(it)">{{ previewItemNote(it) }}</span>
+                  <span v-if="previewItemSize(it)" class="preview-meta">{{ previewItemSize(it) }}</span>
+                  <span v-if="previewItemTime(it)" class="preview-meta">{{ previewItemTime(it) }}</span>
                 </div>
               </div>
               <div v-else class="preview-item" :title="block.item.name">
                 <img v-if="block.item.icon" :src="block.item.icon" width="16" height="16" class="icon" />
                 <span v-else class="icon-emoji">{{ block.item.isDirectory ? '📁' : '📄' }}</span>
                 <span class="preview-name">{{ block.item.name }}</span>
-                <span v-if="block.item.isDirectory && block.item.childCount != null" class="preview-meta">
-                  {{ block.item.childCount }} 项
-                </span>
+                <span v-if="previewItemNote(block.item)" class="preview-item-note" :title="previewItemNote(block.item)">{{ previewItemNote(block.item) }}</span>
+                <span v-if="previewItemSize(block.item)" class="preview-meta">{{ previewItemSize(block.item) }}</span>
+                <span v-if="previewItemTime(block.item)" class="preview-meta">{{ previewItemTime(block.item) }}</span>
               </div>
             </template>
-          </div>
+            </div>
+          </template>
         </aside>
         </div>
       </div>
@@ -3166,12 +3283,12 @@ button:disabled {
 }
 /* 列表容器:包住 ul 和下方空白区,框选在这一层起。
    position: relative 只是给框选矩形做参照,矩形本身是 fixed 的。
-   宽度上限 50vw:窗口很宽时列表列被拉到最右边会很难看,
-   半屏以内就够了,右边留白。min-width:0 让它在窗口变窄时能被压缩 */
+   宽度上限 75vw:名称列(含备注)需要更多空间,列表整体占 3/4 屏,
+   剩下 1/4 给预览栏也够用。min-width:0 让它在窗口变窄时能被压缩 */
 .list-body {
   flex: 1;
   min-width: 0;
-  max-width: 50vw;
+  max-width: 75vw;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -3400,6 +3517,51 @@ button:disabled {
 }
 .preview-meta {
   flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+/* 预览条目上的备注:灰色小字,超长省略(和主列表的 .item-note 同风格) */
+.preview-item-note {
+  flex-shrink: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 图片预览:按容器宽度缩放,不裁切 */
+.preview-image-wrap {
+  padding: 8px;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.preview-image {
+  max-width: 100%;
+  max-height: none;
+}
+/* 文本预览:等宽字体,纵向滚动 */
+.preview-text {
+  margin: 0;
+  padding: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre;
+  user-select: text;
+}
+.preview-text-foot {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-top: 1px solid var(--border);
   font-size: 11px;
   color: var(--text-dim);
 }

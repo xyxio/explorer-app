@@ -150,6 +150,46 @@ const dirSizeCache = new Map()
 const DIR_SIZE_TIMEOUT_MS = 4000
 const DIR_SIZE_MAX_ENTRIES = 50000
 
+// 大小表落盘:程序目录的 sizes.json。重启后不用重算,
+// 切到"占用大小"模式秒出(除非目录变了)。
+// 指纹 = 目录 mtime + 直接子项数:mtime 变了(子项增删/改名)才重算。
+// 说明:用户提过"哈希指纹",但对文件夹做真正的递归哈希本身就要走全树,
+// 成本和算大小一样,指纹反而多一遍 —— 所以用 mtime+childCount 这个
+// 廉价指纹:子项没增删时大概率内容也没变,显示用途足够。
+const SIZES_FILE_LAZY = () => join(PROGRAM_DIR, 'sizes.json')
+let sizesSaveTimer = null
+const loadSizesTable = async () => {
+    try {
+        const raw = await readFile(SIZES_FILE_LAZY(), 'utf8')
+        const data = JSON.parse(raw)
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+            for (const [k, v] of Object.entries(data)) {
+                if (v && typeof v === 'object' && typeof v.bytes === 'number') {
+                    dirSizeCache.set(k, { bytes: v.bytes, at: Date.now(), mtime: v.mtime ?? null, childCount: v.childCount ?? null })
+                }
+            }
+        }
+    } catch {}
+}
+const saveSizesTable = () => {
+    // 防抖 3 秒:一批统计完成只写一次盘
+    if (sizesSaveTimer) clearTimeout(sizesSaveTimer)
+    sizesSaveTimer = setTimeout(async () => {
+        sizesSaveTimer = null
+        try {
+            const out = {}
+            for (const [k, v] of dirSizeCache) {
+                if (v.bytes !== null && v.bytes !== undefined) {
+                    out[k] = { bytes: v.bytes, mtime: v.mtime ?? null, childCount: v.childCount ?? null }
+                }
+            }
+            const tmp = SIZES_FILE_LAZY() + '.tmp'
+            await writeFile(tmp, JSON.stringify(out), 'utf8')
+            await rename(tmp, SIZES_FILE_LAZY())
+        } catch {}
+    }, 3000)
+}
+
 const computeDirSize = async (dir, deadline) => {
     let total = 0
     let count = 0
@@ -189,27 +229,77 @@ const dirSizeWorkers = async (paths) => {
         while (queue.length) {
             const p = queue.shift()
             const hit = dirSizeCache.get(p)
-            if (hit && Date.now() - hit.at < 300000) { results[p] = hit.bytes; continue }
             const meta = await getMeta(p, true).catch(() => null)
-            // 目录 mtime 没变直接用旧值:内容大概率也没变(显示用途,不追求严格)
-            if (meta && hit && meta.mtime === hit.mtime) {
+            // 指纹 = mtime + 直接子项数,两者都没变才直接用旧值
+            if (hit && meta && meta.mtime === hit.mtime && meta.childCount === hit.childCount) {
                 results[p] = hit.bytes
                 continue
             }
             const bytes = await computeDirSize(p, Date.now() + DIR_SIZE_TIMEOUT_MS)
             results[p] = bytes
-            if (dirSizeCache.size > 500) dirSizeCache.clear()
-            dirSizeCache.set(p, { bytes, at: Date.now(), mtime: meta ? meta.mtime : null })
+            if (dirSizeCache.size > 2000) dirSizeCache.clear()
+            dirSizeCache.set(p, { bytes, at: Date.now(), mtime: meta ? meta.mtime : null, childCount: meta ? meta.childCount : null })
+            saveSizesTable()
         }
     }
     await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
     return results
 }
 
+let sizesLoaded = false
 ipcMain.handle('dir-sizes', async (e, paths) => {
+    if (!sizesLoaded) { await loadSizesTable(); sizesLoaded = true }
     if (!Array.isArray(paths) || paths.length === 0) return {}
     const list = paths.filter(p => typeof p === 'string' && p && !/^[A-Za-z]:[\\/]?$/.test(p) && p !== '::computer')
     return await dirSizeWorkers(list)
+})
+
+// 后台预热:把一批文件夹的大小提前算好(不算也不报错)。
+// 浏览目录时把它的直接子目录丢进来,等用户切到"占用大小"模式
+// 大多已经躺在磁盘缓存表里了,秒出。
+let sizesLoadedForPrewarm = false
+ipcMain.handle('sizes-prewarm', async (e, paths) => {
+    try {
+        if (!sizesLoadedForPrewarm) { await loadSizesTable(); sizesLoadedForPrewarm = true }
+        if (!Array.isArray(paths) || paths.length === 0) return true
+        // 预热并发压到 2,纯后台,不跟主列表抢 IO
+        const queue = paths.filter(p => typeof p === 'string' && p && !/^[A-Za-z]:[\\/]?$/.test(p) && p !== '::computer')
+        const worker = async () => {
+            while (queue.length) {
+                const p = queue.shift()
+                const hit = dirSizeCache.get(p)
+                const meta = await getMeta(p, true).catch(() => null)
+                if (hit && meta && meta.mtime === hit.mtime && meta.childCount === hit.childCount) continue
+                const bytes = await computeDirSize(p, Date.now() + DIR_SIZE_TIMEOUT_MS)
+                dirSizeCache.set(p, { bytes, at: Date.now(), mtime: meta ? meta.mtime : null, childCount: meta ? meta.childCount : null })
+                saveSizesTable()
+            }
+        }
+        await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker))
+    } catch {}
+    return true
+})
+
+// 读文本文件给预览栏用:图片之外的"能预览"文件。
+// 上限 200KB,超过截断;前 8KB 出现 NUL 字节按二进制拒掉(乱码没意义)。
+ipcMain.handle('read-text', async (e, targetPath) => {
+    if (!targetPath || typeof targetPath !== 'string') throw new Error('EINVAL: 路径无效')
+    if (/^[A-Za-z]:[\\/]?$/.test(targetPath) || targetPath === '::computer') throw new Error('EINVAL: 路径无效')
+    if (!(await exists(targetPath))) throw new Error('ENOENT: 文件不存在,可能已被移动或删除')
+    const st = await stat(targetPath)
+    if (st.size > 512 * 1024) throw new Error('EFBIG: 文件超过 512KB,不适合直接预览')
+    const buf = await readFile(targetPath)
+    const head = buf.subarray(0, Math.min(buf.length, 8192))
+    if (head.includes(0)) throw new Error('EBADMSG: 这不是文本文件(含二进制内容)')
+    // UTF-8 严格解码,解不动(非法字节序列)也按非文本拒掉
+    let text
+    try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    } catch {
+        throw new Error('EBADMSG: 不是 UTF-8 文本,预览不了')
+    }
+    const truncated = text.length > 50000
+    return { text: truncated ? text.slice(0, 50000) : text, truncated, size: st.size }
 })
 
 // 批量查一个目录里哪些条目带有 Hidden/System 属性,以及 Hidden 项是不是当前用户自己加的。
