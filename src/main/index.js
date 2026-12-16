@@ -140,6 +140,78 @@ const getMeta = async (fullPath, isDirectory) => {
     }
 }
 
+// 递归统计一个目录里所有文件的逻辑大小之和(即资源管理器里的"大小")。
+// 为什么不用 PowerShell:Node 的 readdir/stat 一次调用批量处理,小目录毫秒级;
+// 大目录(C:\Windows 这种几万文件的)会慢 —— 用两个保险丝:单目录最多算 4 秒、
+// 最多遍历 5 万个条目,超了返回 null(界面显示 '-',总比卡死强)。
+// 跳过 junction/符号链接,防止循环目录把遍历带进死胡同。
+// 结果按路径缓存(value 里带统计时刻),5 分钟内重复请求直接用缓存。
+const dirSizeCache = new Map()
+const DIR_SIZE_TIMEOUT_MS = 4000
+const DIR_SIZE_MAX_ENTRIES = 50000
+
+const computeDirSize = async (dir, deadline) => {
+    let total = 0
+    let count = 0
+    const stack = [dir]
+    while (stack.length) {
+        if (Date.now() > deadline || count > DIR_SIZE_MAX_ENTRIES) return null
+        const cur = stack.pop()
+        let entries
+        try {
+            entries = await readdir(cur, { withFileTypes: true })
+        } catch {
+            continue // 读不了子目录(权限/被删),跳过继续
+        }
+        for (const en of entries) {
+            count++
+            if (count > DIR_SIZE_MAX_ENTRIES || Date.now() > deadline) return null
+            const full = join(cur, en.name)
+            if (en.isSymbolicLink()) continue // junction/链接不算,防循环
+            if (en.isDirectory()) {
+                stack.push(full)
+            } else {
+                try {
+                    const st = await stat(full)
+                    total += st.size
+                } catch {}
+            }
+        }
+    }
+    return total
+}
+
+const dirSizeWorkers = async (paths) => {
+    // 简单并发池:最多同时 4 个递归,避免一次勾选几十个目录把磁盘打满
+    const results = {}
+    const queue = [...paths]
+    const worker = async () => {
+        while (queue.length) {
+            const p = queue.shift()
+            const hit = dirSizeCache.get(p)
+            if (hit && Date.now() - hit.at < 300000) { results[p] = hit.bytes; continue }
+            const meta = await getMeta(p, true).catch(() => null)
+            // 目录 mtime 没变直接用旧值:内容大概率也没变(显示用途,不追求严格)
+            if (meta && hit && meta.mtime === hit.mtime) {
+                results[p] = hit.bytes
+                continue
+            }
+            const bytes = await computeDirSize(p, Date.now() + DIR_SIZE_TIMEOUT_MS)
+            results[p] = bytes
+            if (dirSizeCache.size > 500) dirSizeCache.clear()
+            dirSizeCache.set(p, { bytes, at: Date.now(), mtime: meta ? meta.mtime : null })
+        }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
+    return results
+}
+
+ipcMain.handle('dir-sizes', async (e, paths) => {
+    if (!Array.isArray(paths) || paths.length === 0) return {}
+    const list = paths.filter(p => typeof p === 'string' && p && !/^[A-Za-z]:[\\/]?$/.test(p) && p !== '::computer')
+    return await dirSizeWorkers(list)
+})
+
 // 批量查一个目录里哪些条目带有 Hidden/System 属性,以及 Hidden 项是不是当前用户自己加的。
 // 返回 Map<名字, {hidden, system, hiddenOwnerIsMe}>
 //

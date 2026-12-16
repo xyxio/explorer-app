@@ -556,7 +556,7 @@ const findFreeName = async (dir, name, existing) => {
     check('至少保留一套方案', appSrc.includes('至少要保留一套排序方案'))
     // 新建方案要把当前排序复制过去当起点。
     // 注意要深拷贝：schemeOrders 是 Vue 响应式代理，直接过 IPC 会克隆失败
-    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain, \{ \.\.\.showFlags\.value, timeMode: timeMode\.value \}\)/.test(appSrc))
+    check('新建方案复制当前排序', /ordersWrite\(n, plain, gplain, \{ \.\.\.showFlags\.value, timeMode: timeMode\.value, sizeMode: sizeMode\.value \}\)/.test(appSrc))
     check('过 IPC 前先深拷贝', appSrc.includes('JSON.parse(JSON.stringify(schemeOrders.value'))
     // 一个方案都没有时自动建"默认"，免得界面空白
     check('无方案时建默认', appSrc.includes("await window.api.ordersWrite('默认', {}, {}, {})"))
@@ -978,6 +978,23 @@ const findFreeName = async (dir, name, existing) => {
     check('盾牌是 UAC 风格', menuSrc.includes('fill="#f0b429"'))
     check('有 needs-admin 通道', mainSrc.includes("ipcMain.handle('needs-admin'"))
     check('权限判定用 .NET ACL', mainSrc.includes('GetAccessRules') && mainSrc.includes('FileSystemRights') && !mainSrc.includes('(Get-Acl'))
+    check('预检结果有缓存', mainSrc.includes('needsAdminCache'))
+    // "大小"列项数/占用大小切换
+    check('有大小模式状态', appSrc.includes("const sizeMode = ref('count')"))
+    check('大小模式随方案保存', appSrc.includes('sizeMode: sizeMode.value'))
+    check('方案读取大小模式', appSrc.includes("sizeMode.value = sh.sizeMode === 'bytes' ? 'bytes' : 'count'"))
+    check('大小列头是切换按钮', appSrc.includes('class="col-size size-toggle"') && appSrc.includes('onSizeModeContextMenu'))
+    check('大小菜单两个开关互斥', appSrc.includes("label: '项数'") && appSrc.includes("label: '占用大小'"))
+    check('大小开关走 toggle-select', appSrc.includes("key.startsWith('size-')") && appSrc.includes('setSizeMode(mode)'))
+    check('文件夹大小按模式显示', appSrc.includes("sizeMode.value !== 'bytes'") && appSrc.includes('dirSizes.value[item.fullPath]'))
+    check('统计中显示省略号', appSrc.includes("return '…' // 统计中"))
+    check('有 dir-sizes 通道', mainSrc.includes("ipcMain.handle('dir-sizes'"))
+    check('递归统计有超时保险', mainSrc.includes('DIR_SIZE_TIMEOUT_MS') && mainSrc.includes('DIR_SIZE_MAX_ENTRIES'))
+    check('递归跳过符号链接', mainSrc.includes('isSymbolicLink'))
+    check('大小统计有缓存', mainSrc.includes('dirSizeCache'))
+    check('preload 暴露 dirSizes', preloadSrc.includes('dirSizes'))
+    check('列表变化触发统计', appSrc.includes('watch([sizeMode, displayItems]') && appSrc.includes('requestDirSizes'))
+    check('相对时间右对齐', appSrc.includes("'time-right': timeMode === 'relative'") && appSrc.includes('.time-right {'))
     check('预检结果有缓存', mainSrc.includes('needsAdminCache'))
     check('preload 暴露 needsAdmin', preloadSrc.includes('needsAdmin'))
     check('菜单打开后异步补盾牌', appSrc.includes('const markAdminShield =') && appSrc.includes('markAdminShield(') && appSrc.includes('window.api.needsAdmin'))

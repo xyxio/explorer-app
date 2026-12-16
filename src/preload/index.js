@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('api',{
     setHidden: (paths, hidden) => ipcRenderer.invoke('set-hidden', paths, hidden),
     // 预检一批路径删除/改隐藏属性是否需要管理员:{ trash, hidden }
     needsAdmin: (paths) => ipcRenderer.invoke('needs-admin', paths),
+    // 批量递归统计文件夹大小:{ 路径: 字节数或 null(超时/读不了) }
+    dirSizes: (paths) => ipcRenderer.invoke('dir-sizes', paths),
     // 系统剪贴板读写(地址栏右键菜单用)。
     // 沙箱化 preload 里没有 clipboard 模块,走主进程 IPC
     clipboardReadText: () => ipcRenderer.invoke('clipboard-read'),

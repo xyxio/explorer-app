@@ -53,6 +53,10 @@ const explainError = (e, path) => {
 const showFlags = ref({ hidden: false, system: false, dot: false })
 // "修改时间"列的显示方式:绝对时间(2026-12-16 00:40)或 GitHub 风格的相对时间(3 天前)
 const timeMode = ref('absolute') // 'absolute' | 'relative'
+// "大小"列的显示方式:文件夹显示直接子项数量(项数)或递归统计的占用大小
+const sizeMode = ref('count') // 'count' | 'bytes'
+// 文件夹大小统计结果:{ 路径: 字节数或 null }。null = 超时/读不了,显示 '-'
+const dirSizes = ref({})
 
 // 统一的"带错误处理的读目录",失败时返回 null 并设置错误条
 const readDirSafe = async path => {
@@ -127,7 +131,7 @@ const saveScheme = async () => {
     // 同 newScheme:响应式代理不能直接过 IPC,先转成普通对象
     const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
     const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-    const show = { ...showFlags.value, timeMode: timeMode.value }
+    const show = { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value }
     await window.api.ordersWrite(schemeName.value, orders, groups, show)
   } catch (e) {
     errorMsg.value = `保存排序失败:${explainError(e)}`
@@ -143,6 +147,7 @@ const loadScheme = async (name) => {
       schemeOrders.value = {}
       schemeGroups.value = {}
       timeMode.value = 'absolute'
+      sizeMode.value = 'count'
     } else {
       // 防御:值必须是字符串数组
       const clean = {}
@@ -174,6 +179,8 @@ const loadScheme = async (name) => {
       }
       // 时间显示方式也随方案存(老方案没有这个字段 → 绝对时间)
       timeMode.value = sh.timeMode === 'relative' ? 'relative' : 'absolute'
+      // 大小显示方式同理 → 项数
+      sizeMode.value = sh.sizeMode === 'bytes' ? 'bytes' : 'count'
     }
     schemeName.value = name
   } catch (e) {
@@ -182,6 +189,7 @@ const loadScheme = async (name) => {
     schemeGroups.value = {}
     showFlags.value = { hidden: false, system: false, dot: false }
     timeMode.value = 'absolute'
+    sizeMode.value = 'count'
     schemeName.value = name
   }
 }
@@ -280,7 +288,7 @@ const newScheme = () => {
       // 直接塞进 IPC 会在结构化克隆那一步失败(代理对象不能跨进程传)。
       const plain = JSON.parse(JSON.stringify(schemeOrders.value || {}))
       const gplain = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-      await window.api.ordersWrite(n, plain, gplain, { ...showFlags.value, timeMode: timeMode.value })
+      await window.api.ordersWrite(n, plain, gplain, { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value })
       await refreshSchemes(n)
     } catch (e) {
       errorMsg.value = `新建方案失败:${explainError(e)}`
@@ -356,7 +364,7 @@ const renameScheme = async (oldName, newName) => {
   try {
     const orders = JSON.parse(JSON.stringify(schemeOrders.value || {}))
     const groups = JSON.parse(JSON.stringify(schemeGroups.value || {}))
-    await window.api.ordersWrite(newName, orders, groups, { ...showFlags.value, timeMode: timeMode.value })
+    await window.api.ordersWrite(newName, orders, groups, { ...showFlags.value, timeMode: timeMode.value, sizeMode: sizeMode.value })
     await window.api.ordersDelete(oldName)
     await refreshSchemes(newName)
     await loadDir()
@@ -1239,14 +1247,72 @@ const onTimeModeContextMenu = (e) => {
 // 用硬盘图标更贴切 —— 和左边的树保持一致。
 const isDrivePath = (p) => /^[A-Za-z]:\\$/.test(p || '')
 
-// 文件夹显示子项数量,文件显示大小
+// "大小"列的显示:文件夹按当前模式显示"项数"或"占用大小",文件一律显示大小。
+// 文件夹大小是异步递归统计的:没算完显示 '…',超时/读不了显示 '-'
 const sizeLabel = item => {
   if (item.isDirectory) {
-    return item.childCount === null || item.childCount === undefined
-      ? '-'
-      : `${item.childCount} 项`
+    if (sizeMode.value !== 'bytes') {
+      return item.childCount === null || item.childCount === undefined
+        ? '-'
+        : `${item.childCount} 项`
+    }
+    if (Object.prototype.hasOwnProperty.call(dirSizes.value, item.fullPath)) {
+      const bytes = dirSizes.value[item.fullPath]
+      return bytes === null ? '-' : formatSize(bytes)
+    }
+    return '…' // 统计中
   }
   return formatSize(item.size)
+}
+
+// "占用大小"模式下,把当前列表里还没统计过的文件夹送去主进程递归统计
+const pendingSizeDirs = new Set() // 防抖:同一批别重复发
+const requestDirSizes = async () => {
+  if (sizeMode.value !== 'bytes') return
+  const need = displayItems.value
+    .filter(x => x.isDirectory && isDrivePath(x.fullPath) === false && isComputer(x.fullPath) === false)
+    .map(x => x.fullPath)
+    .filter(p => !Object.prototype.hasOwnProperty.call(dirSizes.value, p) && !pendingSizeDirs.has(p))
+  if (!need.length) return
+  for (const p of need) pendingSizeDirs.add(p)
+  try {
+    const r = await window.api.dirSizes(need)
+    const next = { ...dirSizes.value, ...r }
+    dirSizes.value = next
+  } catch {
+    // 统计失败:标记成 null 显示 '-',别让界面一直转圈
+    const next = { ...dirSizes.value }
+    for (const p of need) if (!(p in next)) next[p] = null
+    dirSizes.value = next
+  } finally {
+    for (const p of need) pendingSizeDirs.delete(p)
+  }
+}
+
+// 模式切到 bytes / 列表变化(切目录、刷新)时触发统计
+watch([sizeMode, displayItems], () => { requestDirSizes() }, { immediate: false })
+
+// 切换"大小"显示方式;随方案一起存
+const setSizeMode = (mode) => {
+  const next = mode === 'bytes' ? 'bytes' : 'count'
+  if (sizeMode.value === next) return
+  sizeMode.value = next
+  saveScheme()
+}
+
+// 右键/点击"大小"列头:切换项数 / 占用大小
+const onSizeModeContextMenu = (e) => {
+  e.preventDefault()
+  e.stopPropagation()
+  menuTarget.value = null
+  groupTarget.value = null
+  menuPos.value = { x: e.clientX, y: e.clientY }
+  // 两个互斥的开关按钮:当前方式亮蓝,点另一个就切过去,菜单不关
+  menuItems.value = [
+    { key: 'size-count', toggle: { label: '项数', checked: sizeMode.value === 'count', title: '文件夹显示直接子项数量' } },
+    { key: 'size-bytes', toggle: { label: '占用大小', checked: sizeMode.value === 'bytes', title: '文件夹递归统计包含的所有文件大小' } }
+  ]
+  menuShow.value = true
 }
 
 // ===== 面包屑路径切分 =====
@@ -1667,6 +1733,16 @@ const onTreeBlankContextMenu = (e) => {
 // 菜单内嵌开关按钮的点击(隐藏开关 / 时间方式)。点开关不关菜单:
 // 状态就地翻转,操作在后台执行,失败把开关翻回来并在错误条说明
 const onMenuToggleSelect = async (key) => {
+  // "大小"列显示方式:两个互斥开关,点谁谁亮
+  if (key.startsWith('size-')) {
+    const mode = key === 'size-bytes' ? 'bytes' : 'count'
+    if (sizeMode.value === mode) return
+    setSizeMode(mode) // 里面会 saveScheme
+    for (const it of menuItems.value) {
+      if (it.toggle && it.key.startsWith('size-')) it.toggle.checked = it.key === key
+    }
+    return
+  }
   // 时间显示方式:两个互斥开关,点谁谁亮
   if (key.startsWith('time-')) {
     const mode = key === 'time-relative' ? 'relative' : 'absolute'
@@ -2474,10 +2550,17 @@ const revealPath = async path => {
                  "修改时间"会被挤到第 4 列的位置,和下面的时间对不齐 -->
             <li v-if="displayItems.length" class="col-head" @contextmenu.prevent="onBlankContextMenu">
               <span class="col-name">名称</span>
-              <span class="col-size">大小</span>
+              <button
+                type="button"
+                class="col-size size-toggle"
+                :title="sizeMode === 'bytes' ? '当前按占用大小显示,点击/右键可切换' : '当前按项数显示,点击/右键可切换'"
+                @click.stop="onSizeModeContextMenu($event)"
+                @contextmenu.stop.prevent="onSizeModeContextMenu($event)"
+              >大小</button>
               <button
                 type="button"
                 class="col-time time-toggle"
+                :class="{ 'time-right': timeMode === 'relative' }"
                 :title="timeMode === 'relative' ? '当前按相对时间显示,点击/右键可切换' : '当前按绝对时间显示,点击/右键可切换'"
                 @click.stop="onTimeModeContextMenu($event)"
                 @contextmenu.stop.prevent="onTimeModeContextMenu($event)"
@@ -2566,7 +2649,7 @@ const revealPath = async path => {
                       >{{ noteOf(item) }}</span>
                     </span>
                     <span class="col-size">{{ sizeLabel(item) }}</span>
-                    <span class="col-time" :title="timeMode === 'relative' ? formatTimeAbsolute(item.mtime) : ''">{{ formatTime(item.mtime) }}</span>
+                    <span class="col-time" :class="{ 'time-right': timeMode === 'relative' }" :title="timeMode === 'relative' ? formatTimeAbsolute(item.mtime) : ''">{{ formatTime(item.mtime) }}</span>
                     <!-- 拖拽手柄放在整行最右端(修改时间后面),不占名称列宽度 -->
                     <span
                       class="drag-handle"
@@ -2629,7 +2712,7 @@ const revealPath = async path => {
                   >{{ noteOf(block.item) }}</span>
                 </span>
                 <span class="col-size">{{ sizeLabel(block.item) }}</span>
-                <span class="col-time" :title="timeMode === 'relative' ? formatTimeAbsolute(block.item.mtime) : ''">{{ formatTime(block.item.mtime) }}</span>
+                <span class="col-time" :class="{ 'time-right': timeMode === 'relative' }" :title="timeMode === 'relative' ? formatTimeAbsolute(block.item.mtime) : ''">{{ formatTime(block.item.mtime) }}</span>
                 <!-- 拖拽手柄放在整行最右端(修改时间后面),不占名称列宽度 -->
                 <span
                   class="drag-handle"
@@ -3511,6 +3594,28 @@ button:disabled {
   color: var(--text-dim);
   font-size: 12px;
   white-space: nowrap;
+}
+/* "大小"表头同样是可点击/可右键的按钮:切换项数 / 占用大小 */
+.file-list .size-toggle {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+.file-list .size-toggle:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+/* 相对时间文字短,靠右对齐和绝对时间的视觉重心一致。
+   列头按钮的 .time-toggle 也是 (0,2,0) 且写在后面会覆盖,
+   所以这里对按钮用三级类抬高优先级 */
+.file-list .col-time.time-right,
+.file-list .time-toggle.time-right {
+  text-align: right;
 }
 /* "修改时间"表头是可点击/可右键的按钮:切换绝对时间 / 相对时间 */
 .file-list .time-toggle {
