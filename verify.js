@@ -1001,6 +1001,8 @@ const findFreeName = async (dir, name, existing) => {
     check('有 read-text 通道', mainSrc.includes("ipcMain.handle('read-text'"))
     check('文本读取有大小上限', mainSrc.includes('512KB'))
     check('二进制文件被拒绝', mainSrc.includes('EBADMSG'))
+    check('预检跳过 InheritOnly 规则', mainSrc.includes('PropagationFlags]::InheritOnly'))
+    check('二进制文件被拒绝', mainSrc.includes('EBADMSG'))
     check('大小统计有缓存', mainSrc.includes('dirSizeCache'))
     check('preload 暴露 dirSizes', preloadSrc.includes('dirSizes'))
     check('preload 暴露 sizesPrewarm', preloadSrc.includes('sizesPrewarm'))
