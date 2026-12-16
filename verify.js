@@ -661,6 +661,14 @@ const findFreeName = async (dir, name, existing) => {
     check('组内有成员换位函数', appSrc.includes('const dropMemberAt ='))
     check('组内拖拽清除与处理', appSrc.includes('memberDrop.value = null') && appSrc.includes('const memberDrop = ref(null)'))
     check('组头手柄绑定整组拖动', appSrc.includes('onGroupHeadDragStart($event, block.group)'))
+    // 组头折叠 + 手柄右置对齐
+    check('组头有折叠按钮', appSrc.includes('class="group-collapse"') && appSrc.includes('toggleGroupCollapsed'))
+    check('折叠状态随方案保存', appSrc.includes('collapsed: !x.collapsed') && appSrc.includes('collapsed: g.collapsed === true'))
+    check('折叠只藏成员行', appSrc.includes('v-show="!block.group.collapsed"'))
+    check('组名双击也能折叠', appSrc.includes('@dblclick.stop="toggleGroupCollapsed(block.group)"'))
+    check('组头手柄与行手柄对齐', /\.group-head \{[\s\S]{0,200}grid-template-columns: 1fr 90px 130px 16px/.test(appSrc) && appSrc.includes('.group-head > .drag-handle {\n  justify-self: end;'))
+    check('折叠按钮箭头随状态变化', appSrc.includes("block.group.collapsed ? '▸' : '▾'"))
+    check('组头手柄绑定整组拖动', appSrc.includes('onGroupHeadDragStart($event, block.group)'))
     check('建组插到最先出现的位置', /let pos = order\.length/.test(appSrc))
     // 一个名字不能同时属于两个组
     check('建组时从旧组摘掉', appSrc.includes('items: g.items.filter(x => !names.includes(x))'))

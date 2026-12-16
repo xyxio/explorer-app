@@ -166,7 +166,8 @@ const loadScheme = async (name) => {
             id: typeof g.id === 'string' ? g.id : `g${i}`,
             name: g.name,
             color: typeof g.color === 'string' ? g.color : GROUP_COLORS[i % GROUP_COLORS.length],
-            items: Array.isArray(g.items) ? g.items.filter(x => typeof x === 'string') : []
+            items: Array.isArray(g.items) ? g.items.filter(x => typeof x === 'string') : [],
+            collapsed: g.collapsed === true
           }))
         if (list.length) gclean[k] = list
       }
@@ -660,6 +661,14 @@ const onHandleDragStart = (e, item) => {
 }
 
 // 按下组头横幅的手柄:拖整个组
+// 折叠/展开组:点击组头的折叠按钮。状态存在组的定义里(collapsed 字段),
+// 随方案保存 —— 重启后保持。折叠只是把成员行藏起来,组块还在,
+// 整组拖动/右键菜单/大小统计都不受影响
+const toggleGroupCollapsed = (group) => {
+  if (!group) return
+  setGroups(currentGroups.value.map(x => (x.id === group.id ? { ...x, collapsed: !x.collapsed } : x)))
+}
+
 const onGroupHeadDragStart = (e, group) => {
   e.preventDefault()
   dragPayload.value = { type: 'group', groupId: group.id, groupName: group.name }
@@ -2684,11 +2693,21 @@ const revealPath = async path => {
                   class="group-head"
                   @contextmenu.prevent="onGroupContextMenu($event, block.group)"
                 >
-                  <span class="group-name" :style="{ color: block.group.color }">
+                  <span
+                    class="group-name"
+                    :style="{ color: block.group.color }"
+                    :title="block.group.collapsed ? '双击展开' : '双击折叠'"
+                    @dblclick.stop="toggleGroupCollapsed(block.group)"
+                  >
                     {{ block.group.name }}
                   </span>
                   <span class="group-count">{{ block.items.length }} 项</span>
-                  <!-- 拖拽手柄:按住它拖整个组。普通点击组头只是选中/右键,不会拖 -->
+                  <button
+                    type="button"
+                    class="group-collapse"
+                    :title="block.group.collapsed ? '展开分组' : '折叠分组'"
+                    @click.stop="toggleGroupCollapsed(block.group)"
+                  >{{ block.group.collapsed ? '▸' : '▾' }}</button>
                   <span
                     class="drag-handle"
                     title="拖动调整整个组的位置"
@@ -2696,7 +2715,7 @@ const revealPath = async path => {
                     @click.stop
                   >⋮⋮</span>
                 </div>
-                <div class="group-items">
+                <div class="group-items" v-show="!block.group.collapsed">
                   <div
                     v-for="item in block.items"
                     :key="item.fullPath"
@@ -3214,14 +3233,7 @@ button:disabled {
 .drag-handle:active {
   cursor: grabbing;
 }
-/* 组的成员是隐藏状态时手柄不占宽度,免得组头和组的行对不齐。
-   组头的手柄一直在(它本身就是组的拖拽点),所以单独给组头留位 */
-.group-head > .drag-handle {
-  opacity: 0;
-}
-.group-head:hover > .drag-handle {
-  opacity: 1;
-}
+
 /* 正在被拖的东西半透明,让用户知道"它正跟着鼠标" */
 .file-list li.dragging,
 .file-list li.group-box.dragging {
@@ -3889,11 +3901,14 @@ ul {
 .file-list li.group-box:hover {
   background: color-mix(in srgb, currentColor 4%, transparent);
 }
-/* 组头:一条比边框略深的色带,里面写组名和项数 */
+/* 组头:一条比边框略深的色带,里面写组名和项数。
+   用和组内行完全相同的四列网格(1fr 90px 130px 16px),
+   手柄落在第 4 列,和普通行的拖拽手柄左右对齐 */
 .group-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 90px 130px 16px;
+  gap: 8px;
   align-items: center;
-  gap: 6px;
   padding: 2px 8px;
   font-size: 12px;
   background: color-mix(in srgb, currentColor 8%, transparent);
@@ -3904,11 +3919,32 @@ ul {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  cursor: default;
 }
 .group-count {
   color: var(--text-dim);
   font-size: 11px;
   flex-shrink: 0;
+  text-align: right; /* 和下面的"大小"值右对齐 */
+}
+/* 折叠按钮:靠在第 3 列右缘,紧挨第 4 列的手柄 */
+.group-collapse {
+  justify-self: end;
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.group-collapse:hover {
+  color: var(--text);
+}
+.group-head > .drag-handle {
+  justify-self: end;
 }
 /* 组内每一行,排版对齐普通 li */
 .group-items .row {
