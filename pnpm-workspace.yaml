@@ -1,0 +1,4 @@
+overrides:
+  app-builder-lib>@electron/get: 5.1.0
+onlyBuiltDependencies:
+  - electron-winstaller
