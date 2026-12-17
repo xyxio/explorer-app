@@ -1751,6 +1751,7 @@ const onItemContextMenu = (e, item) => {
   const ownGroup = groupOf(item)
   const base = [
     { key: 'open', label: item.isDirectory ? '打开' : '用默认程序打开' },
+    { key: 'open-explorer', label: item.isDirectory ? '在原生资源管理器中打开' : '在原生资源管理器中显示' },
     { separator: true },
     // 调整顺序统一走"排列模式"拖动 —— 右键上移/下移已去掉。
     // 拖动能一次挪很远，也比一格一格点快得多
@@ -1804,7 +1805,9 @@ const onBlankContextMenu = (e) => {
     { key: 'new-folder', label: '新建文件夹' },
     { key: 'new-file', label: '新建文件' },
     { separator: true },
-    { key: 'paste', label: '粘贴', disabled: clipboard.value.paths.length === 0 }
+    { key: 'paste', label: '粘贴', disabled: clipboard.value.paths.length === 0 },
+    { separator: true },
+    { key: 'open-here-explorer', label: '在原生资源管理器中打开', disabled: isComputer(currentPath.value) }
   ]
   menuShow.value = true
 }
@@ -1949,6 +1952,12 @@ const onMenuSelect = (key) => {
   }
   switch (key) {
     case 'open': return item.isDirectory ? loadDir(item.fullPath) : openItem(item)
+    case 'open-explorer':
+      return runOp('在原生资源管理器中打开', () =>
+        item.isDirectory
+          ? window.api.openInExplorer(item.fullPath)
+          : window.api.revealInExplorer(item.fullPath)
+      )
     case 'rename': return startRename(item)
     case 'copy': return setClipboard([item.fullPath], 'copy')
     case 'cut': return setClipboard([item.fullPath], 'move')
@@ -1966,6 +1975,8 @@ const onMenuSelect = (key) => {
     case 'new-folder': return askCreate('folder')
     case 'new-file': return askCreate('file')
     case 'paste': return doPaste()
+    case 'open-here-explorer':
+      return runOp('在原生资源管理器中打开', () => window.api.openInExplorer(currentPath.value))
     // 分组
     case 'make-group':
       return askInput('给这一组起个名字', '新分组', (val) => {

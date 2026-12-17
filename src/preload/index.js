@@ -52,6 +52,9 @@ contextBridge.exposeInMainWorld('api',{
     sizesPrewarm: (paths) => ipcRenderer.invoke('sizes-prewarm', paths),
     // 读文本文件给预览栏:{ text, truncated, size }
     readText: (targetPath) => ipcRenderer.invoke('read-text', targetPath),
+    // 原生资源管理器:打开文件夹 / 定位并选中文件
+    openInExplorer: (targetPath) => ipcRenderer.invoke('open-in-explorer', targetPath),
+    revealInExplorer: (targetPath) => ipcRenderer.invoke('reveal-in-explorer', targetPath),
     // 系统剪贴板读写(地址栏右键菜单用)。
     // 沙箱化 preload 里没有 clipboard 模块,走主进程 IPC
     clipboardReadText: () => ipcRenderer.invoke('clipboard-read'),

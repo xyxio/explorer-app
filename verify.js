@@ -975,6 +975,16 @@ const findFreeName = async (dir, name, existing) => {
     check('有备注取值函数', appSrc.includes('const noteOf ='))
     check('有编辑备注函数', appSrc.includes('const editNote ='))
     check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注'") && appSrc.includes("'修改备注'"))
+    // 原生资源管理器入口
+// 原生资源管理器入口
+    check('有原生资源管理器通道', mainSrc.includes("ipcMain.handle('open-in-explorer'") && mainSrc.includes("ipcMain.handle('reveal-in-explorer'"))
+    check('reveal 用 showItemInFolder', mainSrc.includes('shell.showItemInFolder'))
+    check('open 用 shell.openPath', mainSrc.includes('await shell.openPath'))
+    check('preload 暴露两个入口', preloadSrc.includes('openInExplorer') && preloadSrc.includes('revealInExplorer'))
+    check('文件夹菜单有打开入口', appSrc.includes("key: 'open-explorer', label: item.isDirectory ? '在原生资源管理器中打开' : '在原生资源管理器中显示'"))
+    check('空白菜单有打开入口', appSrc.includes("key: 'open-here-explorer'"))
+    check('入口走 runOp 报错', appSrc.includes("runOp('在原生资源管理器中打开'"))
+
     // 菜单文案规范:不用"(到回收站)"式括号说明,不用"…"省略号;
     // 说明信息放菜单项右侧的灰色小字(note)
     check('删除菜单项不带括号说明', !appSrc.includes('删除(到回收站)') && !appSrc.includes('(到回收站)'))

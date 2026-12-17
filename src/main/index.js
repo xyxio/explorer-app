@@ -801,6 +801,25 @@ ipcMain.handle('clipboard-write', (e, text) => {
     return true
 })
 
+// 在原生资源管理器中打开一个文件夹(shell.openPath 会调起 explorer.exe)
+ipcMain.handle('open-in-explorer', async (e, targetPath) => {
+    if (!targetPath || typeof targetPath !== 'string') throw new Error('EINVAL: 路径无效')
+    if (targetPath === '::computer') throw new Error('EINVAL: 此电脑没有对应的文件夹')
+    if (!(await exists(targetPath))) throw new Error('ENOENT: 路径不存在,可能已被移动或删除')
+    const err = await shell.openPath(targetPath)
+    if (err) throw new Error('EINVAL: ' + err)
+    return true
+})
+
+// 在原生资源管理器中打开文件所在位置并选中它(showItemInFolder)
+ipcMain.handle('reveal-in-explorer', (e, targetPath) => {
+    if (!targetPath || typeof targetPath !== 'string') throw new Error('EINVAL: 路径无效')
+    if (targetPath === '::computer') throw new Error('EINVAL: 此电脑没有对应的文件夹')
+    if (!existsSync(targetPath)) throw new Error('ENOENT: 文件不存在,可能已被移动或删除')
+    shell.showItemInFolder(targetPath)
+    return true
+})
+
 // ==================== 文件操作 ====================
 // 设计原则:
 // 1. 所有参数在主进程再校验一次(渲染进程传来的一切都不可信)
