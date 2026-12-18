@@ -975,6 +975,12 @@ const findFreeName = async (dir, name, existing) => {
     check('有备注取值函数', appSrc.includes('const noteOf ='))
     check('有编辑备注函数', appSrc.includes('const editNote ='))
     check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注'") && appSrc.includes("'修改备注'"))
+    // Markdown 预览渲染
+    check('md 预览走渲染', appSrc.includes('MARKDOWN_FILE_RE') && appSrc.includes('v-html="previewMarkdownHtml"'))
+    check('md 渲染器已引入', appSrc.includes("import { renderMarkdown } from './markdown'"))
+    check('非 md 仍用 pre', appSrc.includes('<pre v-else class="preview-text">{{ previewText }}</pre>'))
+    check('md 渲染区有排版样式', appSrc.includes('.preview-md :deep(.md-code)') && appSrc.includes('.preview-md :deep(.md-table)'))
+    check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注'") && appSrc.includes("'修改备注'"))
     // 原生资源管理器入口
 // 原生资源管理器入口
     check('有原生资源管理器通道', mainSrc.includes("ipcMain.handle('open-in-explorer'") && mainSrc.includes("ipcMain.handle('reveal-in-explorer'"))

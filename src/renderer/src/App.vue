@@ -1022,7 +1022,12 @@ const previewError = ref('')
 
 // 哪些文件能预览:图片直接渲染;文本按扩展名白名单 + 内容校验
 const IMAGE_FILE_RE = /\.(png|jpe?g|gif|bmp|webp|ico|svg)$/i
+import { renderMarkdown } from './markdown'
+
 const TEXT_FILE_RE = /\.(txt|md|markdown|json|js|mjs|cjs|ts|jsx|tsx|vue|html?|css|scss|less|xml|yml|yaml|csv|ini|cfg|conf|log|py|java|c|h|cpp|hpp|cs|go|rs|rb|php|sh|bat|ps1|psm1|sql|toml|properties|env|gitignore|lrc|srt)$/i
+// Markdown 文档:预览栏里先渲染再显示
+const MARKDOWN_FILE_RE = /\.(md|markdown|mdown|mkd|mdx)$/i
+const isMarkdownFile = it => it && !it.isDirectory && MARKDOWN_FILE_RE.test(it.name)
 const isImageFile = it => it && !it.isDirectory && IMAGE_FILE_RE.test(it.name)
 const isTextFile = it => it && !it.isDirectory && TEXT_FILE_RE.test(it.name)
 
@@ -1040,6 +1045,19 @@ const previewText = ref('') // 文本内容
 const previewTextInfo = ref(null) // { truncated, size }
 const previewTextLoading = ref(false)
 const previewFileError = ref('')
+
+// Markdown 渲染结果:md 文件按渲染后的 HTML 显示,其余文本仍旧原样
+const previewMarkdownHtml = computed(() => {
+  const one = previewTarget.value
+  if (!one || !isMarkdownFile(one)) return ''
+  try {
+    // 相对链接/图片按 md 文件所在目录解析成本机绝对路径
+    const dir = one.fullPath.replace(/[\\/][^\\/]*$/, '')
+    return renderMarkdown(previewText.value, { baseDir: dir })
+  } catch (e) {
+    return '<p class="md-p">' + (previewText.value || '') + '</p>'
+  }
+})
 
 // 图片的 file:// 地址(页面本身是 file://,同源加载没问题)
 const previewImageUrl = computed(() => {
@@ -2877,6 +2895,7 @@ const revealPath = async path => {
             <template v-else>
               <div v-if="previewTextLoading" class="preview-tip">读取中…</div>
               <div v-else-if="previewFileError" class="preview-tip">{{ previewFileError }}</div>
+              <div v-else-if="isMarkdownFile(previewTarget)" class="preview-md" v-html="previewMarkdownHtml"></div>
               <pre v-else class="preview-text">{{ previewText }}</pre>
               <div v-if="previewTextInfo" class="preview-text-foot">
                 {{ previewTextInfo.truncated ? '内容过长已截断，' : '' }}{{ formatSize(previewTextInfo.size) }}
@@ -3569,6 +3588,119 @@ button:disabled {
   max-height: none;
 }
 /* 文本预览:等宽字体,纵向滚动 */
+/* Markdown 渲染区:窄栏也能读的排版 */
+.preview-md {
+  padding: 4px 2px 10px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.preview-md :deep(.md-p) {
+  margin: 0 0 8px;
+}
+.preview-md :deep(.md-h) {
+  margin: 12px 0 6px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+.preview-md :deep(.md-h1) { font-size: 17px; }
+.preview-md :deep(.md-h2) { font-size: 15px; }
+.preview-md :deep(.md-h3) { font-size: 14px; }
+.preview-md :deep(.md-h4),
+.preview-md :deep(.md-h5),
+.preview-md :deep(.md-h6) { font-size: 13px; color: var(--text-dim); }
+.preview-md :deep(.md-h:first-child) { margin-top: 0; }
+.preview-md :deep(.md-list) {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+.preview-md :deep(.md-list .md-list) {
+  margin: 2px 0;
+}
+.preview-md :deep(li) {
+  margin: 2px 0;
+}
+.preview-md :deep(li > input[type='checkbox']) {
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.preview-md :deep(.md-quote) {
+  margin: 0 0 8px;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid var(--border);
+  color: var(--text-dim);
+}
+.preview-md :deep(.md-code) {
+  position: relative;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  background: var(--bg-hover);
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+}
+/* 代码块右上角标出语言 */
+.preview-md :deep(.md-code[data-lang]::before) {
+  content: attr(data-lang);
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  font-size: 10px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.preview-md :deep(.md-inline-code) {
+  padding: 1px 4px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 12px;
+  font-family: Consolas, 'Courier New', monospace;
+}
+.preview-md :deep(.md-hr) {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.preview-md :deep(.md-table-wrap) {
+  overflow-x: auto;
+  margin: 0 0 8px;
+}
+.preview-md :deep(.md-table) {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+.preview-md :deep(.md-table th),
+.preview-md :deep(.md-table td) {
+  border: 1px solid var(--border);
+  padding: 3px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+.preview-md :deep(.md-table th) {
+  background: var(--bg-hover);
+  font-weight: 600;
+}
+.preview-md :deep(.md-link) {
+  color: var(--accent, #4a9eff);
+  text-decoration: underline;
+}
+.preview-md :deep(.md-link-bad) {
+  color: var(--text-dim);
+  text-decoration: line-through;
+}
+.preview-md :deep(.md-img) {
+  max-width: 100%;
+  border-radius: 4px;
+  margin: 4px 0;
+}
+
 .preview-text {
   margin: 0;
   padding: 8px;
