@@ -987,6 +987,10 @@ const findFreeName = async (dir, name, existing) => {
     check('拖出带整个选中集', appSrc.includes('collectDragPaths'))
     check('窗口级拖入防护', appSrc.includes("window.addEventListener('dragover', onWindowDragOver)") && appSrc.includes("window.addEventListener('drop', onWindowDrop)"))
     check('排序手柄仍是 mousedown 模拟', appSrc.includes('@mousedown.stop.prevent="onHandleDragStart($event, item)"'))
+    // 边缘触发式 OS 拖拽(修复拖到文件夹行失效 + QQ 收到文本路径)
+    check('dragstart 不再无条件 startDrag', !appSrc.includes('window.api.startFileDrag(paths)') && appSrc.includes('beginFileDrag(dragPaths.value)'))
+    check('边缘检测存在', appSrc.includes('DRAG_EXIT_ZONE') && appSrc.includes('maybeBeginOsDrag'))
+    check('外部拖入转移文件', appSrc.includes('fileToPath') && appSrc.includes('await dropIntoFolder(paths, target)'))
     // 拖到文件夹 / 外部拖入
     check('行有落点事件', appSrc.includes('@dragover="onRowDragOver($event, item)"') && appSrc.includes('@drop="onRowDrop($event, block.item)"'))
     check('落点高亮样式', appSrc.includes('drop-target') && appSrc.includes('outline: 2px dashed'))

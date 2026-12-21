@@ -698,10 +698,30 @@ const onRowDragStart = (e, item) => {
   dropTargetPath.value = ''
   e.dataTransfer.effectAllowed = 'copyMove'
   e.dataTransfer.setData('text/plain', paths.join('\n'))
-  // 关键:同步调用 OS 拖拽(preload 里转 webUtils.startDrag)。
-  // 注意:这会立即把"系统拖拽会话"挂到鼠标上 —— 之后鼠标移到哪里,
-  // OS 都认为是拖拽中;我们的 dragover/drop 监听收到的正是这个会话。
-  window.api.startFileDrag(paths)
+  // 注意:这里【不】调用 startFileDrag!startDrag 会立即接管鼠标,
+  // 窗口内的 dragover/drop 全部失效,"拖到文件夹行"就死了。
+  // OS 会话推迟到鼠标接近窗口边缘时再启动(见 onRowDragOver)
+}
+
+// 光标进入窗口边缘这一圈内,就启动 OS 拖拽(把文件交给系统)。
+// 圈的大小:太小容易误触发(在窗口内拖放文件夹时擦边就飞出去),
+// 太大则拖出窗口要"甩很远"才有拖拽影子。24px 手感接近原生
+const DRAG_EXIT_ZONE = 24
+
+// onRowDragOver 只挂在行上;拖到空白区收不到 —— 所以边缘检测挂在
+// window 的 dragover(渲染层已有 onWindowDragOver,在那里顺带判断)
+const maybeBeginOsDrag = (e) => {
+  if (!dragPaths.value.length || dragWentOutside.value) return
+  const x = e.clientX, y = e.clientY
+  const w = window.innerWidth, h = window.innerHeight
+  const nearEdge = x <= DRAG_EXIT_ZONE || x >= w - DRAG_EXIT_ZONE
+    || y <= DRAG_EXIT_ZONE || y >= h - DRAG_EXIT_ZONE
+  if (!nearEdge) return
+  dragWentOutside.value = true
+  dropTargetPath.value = ''
+  // 启动 OS 拖拽会话:此刻鼠标仍按着,OS 从这里接管,
+  // 光标出界后其它程序(QQ/桌面/原生资源管理器)收到真实文件引用
+  window.api.beginFileDrag(dragPaths.value)
 }
 
 // 文件夹行的 dragover:命中文件夹就高亮它(只对内部拖拽和外部文件拖入生效)
@@ -721,16 +741,26 @@ const onRowDragLeave = (e, item) => {
   if (dropTargetPath.value === item?.fullPath) dropTargetPath.value = ''
 }
 
-// 行上松手:内部拖拽 -> 转移进文件夹;外部拖入 -> 打开该文件夹让用户自己处理
+// 行上松手:内部拖拽 -> 转移进文件夹;
+// 外部拖入(从原生资源管理器/桌面拖回来) -> 把文件转移进文件夹
+// (同盘=移动,跨盘=复制,和原生资源管理器一致)
 const onRowDrop = async (e, item) => {
   if (!item?.isDirectory || isDrivePath(item.fullPath) || isComputer(item.fullPath)) return
   e.preventDefault()
   const target = item.fullPath
   dropTargetPath.value = ''
-  // 外部拖入:进到那个文件夹(原生资源管理器的默认行为)
+  // 外部拖入:从 drop 事件的 File 列表拿真实磁盘路径,转移进文件夹
   if (!dragPaths.value.length) {
     externalDragging.value = false
-    await loadDir(target)
+    const files = Array.from(e.dataTransfer?.files || [])
+    const paths = files.map(f => window.api.fileToPath(f)).filter(Boolean)
+    if (paths.length) {
+      await dropIntoFolder(paths, target)
+    } else {
+      // 拿不到真实路径(极少数拖拽源不是真实文件,比如浏览器下载项):
+      // 退回原来的行为 —— 进入该文件夹
+      await loadDir(target)
+    }
     return
   }
   await dropIntoFolder(dragPaths.value, target)
@@ -786,6 +816,8 @@ const onWindowDragOver = (e) => {
       if (!dragPaths.value.length) e.dataTransfer.dropEffect = 'copy'
     }
   }
+  // 内部拖拽:接近窗口边缘就把拖拽升级成 OS 会话(文件交给系统)
+  maybeBeginOsDrag(e)
 }
 // 鼠标带着拖拽离开窗口(relatedTarget 为空 = 窗口外),落点清掉。
 // startDrag 的系统会话由 OS 接管,内部落点不再有意义

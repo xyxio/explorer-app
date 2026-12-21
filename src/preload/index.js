@@ -5,10 +5,16 @@
 import {contextBridge,ipcRenderer,webUtils} from 'electron'
 
 // ===== 拖出窗口 =====
-// webUtils.startDrag 必须在 dragstart 事件的调用栈里"同步"执行,
-// 所以图标路径只能用 sendSync 预取一次并缓存(首次约几毫秒,之后零开销)
+// webUtils.startDrag 会立即把鼠标挂上"OS 拖拽会话" —— 一旦调用,
+// 窗口内就收不到后续的 HTML5 dragover/drop 了。所以不能在 dragstart 里
+// 无条件调用:那会让"拖到窗口内的文件夹行"永远失效。
+// 正确时序:dragstart 只记录;当鼠标拖到窗口边缘(即将出界)时
+// 由渲染层通过 beginFileDrag 调用 startDrag —— 此时鼠标仍按着,
+// OS 会话从这里接管,出界后其它程序就能收到文件。
+// 图标路径仍用 sendSync 同步预取一次并缓存(beginFileDrag 是
+// mousemove 处理器里的同步调用,不能 await)
 let dragIconPath = null
-const startFileDrag = (files) => {
+const beginFileDrag = (files) => {
   try {
     if (!files || !files.length) return
     if (dragIconPath === null) dragIconPath = ipcRenderer.sendSync('get-drag-icon-sync') || ''
@@ -70,8 +76,11 @@ contextBridge.exposeInMainWorld('api',{
     // 原生资源管理器:打开文件夹 / 定位并选中文件
     openInExplorer: (targetPath) => ipcRenderer.invoke('open-in-explorer', targetPath),
     revealInExplorer: (targetPath) => ipcRenderer.invoke('reveal-in-explorer', targetPath),
-    // 把一组本机文件路径作为"系统拖拽"开始(交给 OS,拖到哪由用户定)
-    startFileDrag: startFileDrag,
+    // 启动系统级文件拖拽(把一组本机文件交给 OS,拖到哪由用户定)。
+    // 只应在鼠标接近窗口边缘时调用一次 —— 详见 beginFileDrag 注释
+    beginFileDrag: beginFileDrag,
+    // 外部拖入的 File 对象 -> 真实磁盘路径(Electron 专属,浏览器没有)
+    fileToPath: (file) => webUtils.getPathForFile(file),
     // 系统剪贴板读写(地址栏右键菜单用)。
     // 沙箱化 preload 里没有 clipboard 模块,走主进程 IPC
     clipboardReadText: () => ipcRenderer.invoke('clipboard-read'),
