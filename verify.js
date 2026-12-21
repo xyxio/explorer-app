@@ -987,6 +987,13 @@ const findFreeName = async (dir, name, existing) => {
     check('拖出带整个选中集', appSrc.includes('collectDragPaths'))
     check('窗口级拖入防护', appSrc.includes("window.addEventListener('dragover', onWindowDragOver)") && appSrc.includes("window.addEventListener('drop', onWindowDrop)"))
     check('排序手柄仍是 mousedown 模拟', appSrc.includes('@mousedown.stop.prevent="onHandleDragStart($event, item)"'))
+    // 拖到文件夹 / 外部拖入
+    check('行有落点事件', appSrc.includes('@dragover="onRowDragOver($event, item)"') && appSrc.includes('@drop="onRowDrop($event, block.item)"'))
+    check('落点高亮样式', appSrc.includes('drop-target') && appSrc.includes('outline: 2px dashed'))
+    check('同盘移动跨盘复制', appSrc.includes("driveOf(real[0]) !== driveOf(targetDir)") && appSrc.includes("mode = 'copy'"))
+    check('外部拖入进文件夹', appSrc.includes('externalDragging') && appSrc.includes('await loadDir(target)'))
+    check('出界清落点', appSrc.includes('onWindowDragLeave') && appSrc.includes('relatedTarget'))
+    check('防自我嵌套', appSrc.includes("item.fullPath.startsWith(src + '\\\\')"))
     check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注'") && appSrc.includes("'修改备注'"))
     // 原生资源管理器入口
 // 原生资源管理器入口

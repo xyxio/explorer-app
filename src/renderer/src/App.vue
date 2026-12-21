@@ -646,13 +646,34 @@ const dropIndex = ref(null)
 // 组内拖拽的落点:{ groupId, index }(index 是插到组内第几个可见成员之前)
 const memberDrop = ref(null)
 
-// ===== 拖文件出窗口(像原生资源管理器那样) =====
-// 行体是 HTML5 draggable,拖出时把"选中项"交给系统(其它程序收到的
-// 是真实文件引用,可复制/移动/上传);排序手柄用的是 mousedown 模拟,
-// 两者互不冲突。虚拟节点(此电脑/盘符)不可拖 —— 它们不是文件系统实体
+// ===== 拖文件:出窗口 + 落到文件夹上(像原生资源管理器那样) =====
+// 行体是 HTML5 draggable。拖动开始时还不知道用户会拖到哪里:
+//   - 拖出窗口边界 -> OS 接管,变成系统文件拖拽(webUtils.startDrag)
+//   - 停在窗口内的文件夹行上 -> 落点高亮,松手把文件转移进去
+//     (同盘=移动,跨盘=复制,和原生资源管理器一致)
+// 排序手柄用的是 mousedown 模拟,与这里互不冲突。
+// 虚拟节点(此电脑/盘符)不可拖 —— 它们不是文件系统实体
 const VIRTUAL_DRAG = new Set()
 const isVirtualDragPath = p => VIRTUAL_DRAG.has(p)
-const dragStartPaths = ref('') // 当前拖出的路径串(仅用于组内行匹配)
+
+// 本次拖拽带的路径(内部拖拽用;拖出成功后 dragend 里清掉)
+const dragPaths = ref([])
+// 拖动是否已离开过窗口(离开过就交给系统了,dragend 里不再做内部落点)
+const dragWentOutside = ref(false)
+// 当前悬停的文件夹落点(完整路径);null = 没有落点
+const dropTargetPath = ref('')
+// 外部拖入(从别的程序拖文件进来):dragenter/dragover 里标记
+const externalDragging = ref(false)
+
+// 取父目录(与 Node path.dirname 行为一致,只用于本文件内部比较)
+const dirname = p => {
+  const idx = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'))
+  return idx > 0 ? p.slice(0, idx) : p
+}
+
+const isVirtualDragItem = item => !item
+  || (item.isDirectory && isDrivePath(item.fullPath))
+  || isComputer(item.fullPath)
 
 // 收集本次拖拽要带走的路径:多选时整批一起,单选就是自己。
 // 拖哪行就把哪行(含它所在的选中集)带上,和原生资源管理器一致
@@ -669,28 +690,116 @@ const collectDragPaths = (item) => {
 }
 
 const onRowDragStart = (e, item) => {
-  if (!item || item.isDirectory && isDrivePath(item.fullPath) || isComputer(item.fullPath)) {
-    e.preventDefault()
-    return
-  }
+  if (isVirtualDragItem(item)) { e.preventDefault(); return }
   const paths = collectDragPaths(item)
   if (!paths.length || paths.some(isVirtualDragPath)) { e.preventDefault(); return }
-  // 记下拖出集合,dragend 时组内行用它判断自己要不要跟着半透明
-  dragStartPaths.value = paths.join('\n')
+  dragPaths.value = paths
+  dragWentOutside.value = false
+  dropTargetPath.value = ''
   e.dataTransfer.effectAllowed = 'copyMove'
   e.dataTransfer.setData('text/plain', paths.join('\n'))
-  // 关键:同步调用 OS 拖拽(preload 里转 webUtils.startDrag)
+  // 关键:同步调用 OS 拖拽(preload 里转 webUtils.startDrag)。
+  // 注意:这会立即把"系统拖拽会话"挂到鼠标上 —— 之后鼠标移到哪里,
+  // OS 都认为是拖拽中;我们的 dragover/drop 监听收到的正是这个会话。
   window.api.startFileDrag(paths)
 }
 
-const onRowDragEnd = () => {
-  dragStartPaths.value = ''
+// 文件夹行的 dragover:命中文件夹就高亮它(只对内部拖拽和外部文件拖入生效)
+const onRowDragOver = (e, item) => {
+  if (!item?.isDirectory || isDrivePath(item.fullPath) || isComputer(item.fullPath)) return
+  // 内部拖拽:目标文件夹不能是自己拖的文件(把自己拖进自己/自己拖进子孙没有意义)
+  if (dragPaths.value.length) {
+    const src = dragPaths.value[0]
+    if (item.fullPath === src || item.fullPath.startsWith(src + '\\')) return
+  }
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = dragPaths.value.length ? 'move' : 'copy'
+  dropTargetPath.value = item.fullPath
 }
 
-// 拖进来防护:Electron 默认会把"拖进窗口的文件"当导航目标,
-// 不拦的话从别的窗口拖文件进来会整页跳到那个文件。统一吃掉
-const onWindowDragOver = (e) => { e.preventDefault() }
-const onWindowDrop = (e) => { e.preventDefault() }
+const onRowDragLeave = (e, item) => {
+  if (dropTargetPath.value === item?.fullPath) dropTargetPath.value = ''
+}
+
+// 行上松手:内部拖拽 -> 转移进文件夹;外部拖入 -> 打开该文件夹让用户自己处理
+const onRowDrop = async (e, item) => {
+  if (!item?.isDirectory || isDrivePath(item.fullPath) || isComputer(item.fullPath)) return
+  e.preventDefault()
+  const target = item.fullPath
+  dropTargetPath.value = ''
+  // 外部拖入:进到那个文件夹(原生资源管理器的默认行为)
+  if (!dragPaths.value.length) {
+    externalDragging.value = false
+    await loadDir(target)
+    return
+  }
+  await dropIntoFolder(dragPaths.value, target)
+  dragPaths.value = []
+}
+
+// 内部拖拽落进文件夹:同盘=移动,跨盘=复制(原生规则)。
+// 冲突沿用粘贴的对话框:有同名就问用户
+const dropIntoFolder = async (paths, targetDir) => {
+  // 剔除"从目标文件夹里往外拖再拖回来"的无意义操作
+  const real = paths.filter(p => dirname(p) !== targetDir && p !== targetDir)
+  if (!real.length) return
+  let mode = 'move'
+  try {
+    const driveOf = p => (p.match(/^[a-zA-Z]:/) || [''])[0].toLowerCase()
+    if (driveOf(real[0]) !== driveOf(targetDir)) mode = 'copy'
+  } catch { mode = 'move' }
+  // 检查同名冲突(和 doPaste 一样)
+  const names = real.map(p => p.split(/[\\/]/).pop())
+  let hasConflict = false
+  for (const n of names) {
+    if (await window.api.pathExists(targetDir + '\\' + n)) { hasConflict = true; break }
+  }
+  const onConflict = hasConflict ? 'rename' : 'skip'
+  const r = await runOp(mode === 'move' ? '移动' : '复制', () =>
+    window.api.transfer(real, targetDir, mode, onConflict)
+  )
+  if (!r) return
+  const parts = []
+  if (r.done?.length) parts.push(`${mode === 'move' ? '移动' : '复制'} ${r.done.length} 项`)
+  if (r.renamed?.length) parts.push(`重命名 ${r.renamed.length} 项`)
+  if (r.skipped?.length) parts.push(`跳过 ${r.skipped.length} 项`)
+  if (parts.length) errorMsg.value = parts.join(',')
+  await refreshAfterChange()
+}
+
+const onRowDragEnd = () => {
+  dragPaths.value = []
+  dragWentOutside.value = false
+  dropTargetPath.value = ''
+}
+
+// 拖入防护 + 外部拖入识别:Electron 默认会把"拖进窗口的文件"当导航
+// 目标,不拦的话从别的窗口拖文件进来会整页跳到那个文件。
+// dragover 统一 preventDefault(允许 drop,同时挡掉导航),
+// 并记录"外部正在拖入"供落点高亮用;drop 吃掉默认行为
+const onWindowDragOver = (e) => {
+  e.preventDefault()
+  if (e.dataTransfer) {
+    const types = Array.from(e.dataTransfer.types || [])
+    if (types.includes('Files')) {
+      externalDragging.value = true
+      if (!dragPaths.value.length) e.dataTransfer.dropEffect = 'copy'
+    }
+  }
+}
+// 鼠标带着拖拽离开窗口(relatedTarget 为空 = 窗口外),落点清掉。
+// startDrag 的系统会话由 OS 接管,内部落点不再有意义
+const onWindowDragLeave = (e) => {
+  if (!e.relatedTarget) {
+    dropTargetPath.value = ''
+    externalDragging.value = false
+  }
+}
+const onWindowDrop = (e) => {
+  e.preventDefault()
+  externalDragging.value = false
+  dropTargetPath.value = ''
+}
 
 // 按下成员/散项手柄:开始拖
 const onHandleDragStart = (e, item) => {
@@ -1301,6 +1410,7 @@ onMounted(() => {
   // 拖入防护:挡掉"拖文件进窗口导致整页跳转"
   window.addEventListener('dragover', onWindowDragOver)
   window.addEventListener('drop', onWindowDrop)
+  window.addEventListener('dragleave', onWindowDragLeave)
   // 相对时间每 30 秒刷新一次(只影响显示,不做 IO)
   clockTimer = setInterval(() => { nowTick.value = Date.now() }, 30000)
 })
@@ -1311,6 +1421,7 @@ onUnmounted(() => {
   window.removeEventListener('mouseup', onArrangeUp, true)
   window.removeEventListener('dragover', onWindowDragOver)
   window.removeEventListener('drop', onWindowDrop)
+  window.removeEventListener('dragleave', onWindowDragLeave)
   if (clockTimer) { clearInterval(clockTimer); clockTimer = null }
 })
 
@@ -2801,10 +2912,13 @@ const revealPath = async path => {
                     :key="item.fullPath"
                     class="row"
                     :data-path="item.fullPath"
-                    :class="{ selected: selectedPaths.has(item.fullPath) }"
+                    :class="{ selected: selectedPaths.has(item.fullPath), 'drop-target': dropTargetPath === item.fullPath }"
                     draggable="true"
                     @dragstart="onRowDragStart($event, item)"
                     @dragend="onRowDragEnd"
+                    @dragover="onRowDragOver($event, item)"
+                    @dragleave="onRowDragLeave($event, item)"
+                    @drop="onRowDrop($event, item)"
                     @click="selectItem(item, $event)"
                     @dblclick="openItem(item)"
                     @contextmenu="onItemContextMenu($event, item)"
@@ -2867,12 +2981,16 @@ const revealPath = async path => {
                 :data-path="block.item.fullPath"
                 :class="{
                   selected: selectedPaths.has(block.item.fullPath),
-                  dragging: dragPayload?.type === 'item' && dragPayload.name === block.item.name
+                  dragging: dragPayload?.type === 'item' && dragPayload.name === block.item.name,
+                  'drop-target': dropTargetPath === block.item.fullPath
                 }"
                 :ref="bindBlock(bi)"
                 draggable="true"
                 @dragstart="onRowDragStart($event, block.item)"
                 @dragend="onRowDragEnd"
+                @dragover="onRowDragOver($event, block.item)"
+                @dragleave="onRowDragLeave($event, block.item)"
+                @drop="onRowDrop($event, block.item)"
                 @click="selectItem(block.item, $event)"
                 @dblclick="openItem(block.item)"
                 @contextmenu="onItemContextMenu($event, block.item)"
@@ -4146,6 +4264,13 @@ ul {
 .group-head > .drag-handle {
   justify-self: end;
 }
+/* 拖拽落点高亮:文件夹行被悬停时亮出"可放进这里" */
+.drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  background: var(--bg-selected) !important;
+}
+
 /* 组内每一行,排版对齐普通 li */
 .group-items .row {
   display: grid;
