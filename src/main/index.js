@@ -13,7 +13,8 @@ import {app,BrowserWindow,ipcMain,shell,Menu,clipboard} from 'electron'
 import {join, dirname, extname, basename, resolve} from 'node:path' 
 import { fileURLToPath } from 'node:url'
 import { readdir } from 'node:fs/promises' // 异步读目录,调用后返回的是promise,能被await
-import { accessSync, constants, existsSync, statSync } from 'node:fs' // 同步版本,用于盘符检查(一次判断是否存在,不需要异步)
+import { accessSync, constants, existsSync, statSync, writeFileSync } from 'node:fs'
+import { deflateSync } from 'node:zlib' // 同步版本,用于盘符检查(一次判断是否存在,不需要异步)
 // 文件操作要用到的异步 API:
 // mkdir 建目录, writeFile 写文件, rename 改名/移动, cp 复制(可递归), rm 删除
 // stat 查文件信息(判断存在、大小、类型)
@@ -157,6 +158,67 @@ const DIR_SIZE_MAX_ENTRIES = 50000
 // 成本和算大小一样,指纹反而多一遍 —— 所以用 mtime+childCount 这个
 // 廉价指纹:子项没增删时大概率内容也没变,显示用途足够。
 const SIZES_FILE_LAZY = () => join(PROGRAM_DIR, 'sizes.json')
+// ===== 拖出窗口用的图标 =====
+// webUtils.startDrag 要求 icon 是本地 PNG 文件路径。生成一个"一叠文件"
+// 风格的小图标(半透明蓝页+白页错位),只生成一次,存在 userData 下
+const crc32Table = (() => {
+  const t = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1)
+    t[n] = c >>> 0
+  }
+  return t
+})()
+const crc32 = (buf) => {
+  let c = 0xFFFFFFFF
+  for (let i = 0; i < buf.length; i++) c = crc32Table[(c ^ buf[i]) & 0xFF] ^ (c >>> 8)
+  return (c ^ 0xFFFFFFFF) >>> 0
+}
+const pngChunk = (type, data) => {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length)
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body))
+  return Buffer.concat([len, body, crc])
+}
+const writeDragIcon = () => {
+  try {
+    const W = 48, H = 48
+    const raw = Buffer.alloc((W * 4 + 1) * H)
+    const px = (x, y, r, g, b, a) => {
+      if (x < 0 || y < 0 || x >= W || y >= H) return
+      const o = (y * W + x) * 4
+      raw[1 + o] = r; raw[2 + o] = g; raw[3 + o] = b; raw[4 + o] = a
+    }
+    // 后面那张白页(错位)
+    for (let y = 10; y < 42; y++) for (let x = 12; x < 40; x++) px(x, y, 235, 238, 242, 190)
+    // 前面那张蓝页
+    for (let y = 6; y < 38; y++) for (let x = 6; x < 34; x++) px(x, y, 79, 163, 247, 230)
+    // 蓝页上的白色横线(示意文字)
+    for (let x = 12; x < 28; x++) { px(x, 14, 255, 255, 255, 235); px(x, 20, 255, 255, 255, 235); px(x, 26, 255, 255, 255, 235) }
+    for (let y = 0; y < H; y++) raw[1 + y * (W * 4 + 1)] = 0 // 每行开头的 filter 字节
+    const ihdr = Buffer.alloc(13)
+    ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4)
+    ihdr[8] = 8; ihdr[9] = 6 // 8bit RGBA
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+      pngChunk('IHDR', ihdr),
+      pngChunk('IDAT', deflateSync(raw)),
+      pngChunk('IEND', Buffer.alloc(0))
+    ])
+    const file = join(app.getPath('userData'), 'drag-icon.png')
+    writeFileSync(file, png)
+    return file
+  } catch {
+    return null
+  }
+}
+let dragIconPath = null
+ipcMain.on('get-drag-icon-sync', (e) => {
+  // 惰性生成并缓存;preload 在 dragstart 里要同步用,只能走 sendSync
+  if (!dragIconPath || !existsSync(dragIconPath)) dragIconPath = writeDragIcon()
+  e.returnValue = dragIconPath || ''
+})
 let sizesSaveTimer = null
 const loadSizesTable = async () => {
     try {

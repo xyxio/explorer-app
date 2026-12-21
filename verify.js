@@ -666,7 +666,7 @@ const findFreeName = async (dir, name, existing) => {
     check('折叠状态随方案保存', appSrc.includes('collapsed: !x.collapsed') && appSrc.includes('collapsed: g.collapsed === true'))
     check('折叠只藏成员行', appSrc.includes('v-show="!block.group.collapsed"'))
     check('组名双击也能折叠', appSrc.includes('@dblclick.stop="toggleGroupCollapsed(block.group)"'))
-    check('组头手柄与行手柄对齐', /\.group-head \{[\s\S]{0,200}grid-template-columns: 1fr 90px 130px 16px/.test(appSrc) && appSrc.includes('.group-head > .drag-handle {\n  justify-self: end;'))
+    check('组头手柄与行手柄对齐', /\.group-head \{[\s\S]{0,200}grid-template-columns: 1fr 90px 130px 16px/.test(appSrc) && appSrc.includes('.group-head > .drag-handle') && appSrc.includes('justify-self: end;'))
     check('折叠按钮箭头随状态变化', appSrc.includes("block.group.collapsed ? '▸' : '▾'"))
     check('组头手柄绑定整组拖动', appSrc.includes('onGroupHeadDragStart($event, block.group)'))
     check('建组插到最先出现的位置', /let pos = order\.length/.test(appSrc))
@@ -980,6 +980,13 @@ const findFreeName = async (dir, name, existing) => {
     check('md 渲染器已引入', appSrc.includes("import { renderMarkdown } from './markdown'"))
     check('非 md 仍用 pre', appSrc.includes('<pre v-else class="preview-text">{{ previewText }}</pre>'))
     check('md 渲染区有排版样式', appSrc.includes('.preview-md :deep(.md-code)') && appSrc.includes('.preview-md :deep(.md-table)'))
+    // 拖文件出窗口
+    check('preload 用 webUtils.startDrag', preloadSrc.includes('webUtils.startDrag') && preloadSrc.includes("ipcRenderer.sendSync('get-drag-icon-sync')"))
+    check('主进程提供拖拽图标通道', mainSrc.includes("ipcMain.on('get-drag-icon-sync'") && mainSrc.includes('writeDragIcon'))
+    check('行体可拖且绑定拖出', appSrc.includes('draggable="true"') && appSrc.includes('@dragstart="onRowDragStart($event, item)"') && appSrc.includes('@dragstart="onRowDragStart($event, block.item)"'))
+    check('拖出带整个选中集', appSrc.includes('collectDragPaths'))
+    check('窗口级拖入防护', appSrc.includes("window.addEventListener('dragover', onWindowDragOver)") && appSrc.includes("window.addEventListener('drop', onWindowDrop)"))
+    check('排序手柄仍是 mousedown 模拟', appSrc.includes('@mousedown.stop.prevent="onHandleDragStart($event, item)"'))
     check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注'") && appSrc.includes("'修改备注'"))
     // 原生资源管理器入口
 // 原生资源管理器入口

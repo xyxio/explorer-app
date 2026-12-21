@@ -646,6 +646,52 @@ const dropIndex = ref(null)
 // 组内拖拽的落点:{ groupId, index }(index 是插到组内第几个可见成员之前)
 const memberDrop = ref(null)
 
+// ===== 拖文件出窗口(像原生资源管理器那样) =====
+// 行体是 HTML5 draggable,拖出时把"选中项"交给系统(其它程序收到的
+// 是真实文件引用,可复制/移动/上传);排序手柄用的是 mousedown 模拟,
+// 两者互不冲突。虚拟节点(此电脑/盘符)不可拖 —— 它们不是文件系统实体
+const VIRTUAL_DRAG = new Set()
+const isVirtualDragPath = p => VIRTUAL_DRAG.has(p)
+const dragStartPaths = ref('') // 当前拖出的路径串(仅用于组内行匹配)
+
+// 收集本次拖拽要带走的路径:多选时整批一起,单选就是自己。
+// 拖哪行就把哪行(含它所在的选中集)带上,和原生资源管理器一致
+const collectDragPaths = (item) => {
+  if (!item) return []
+  if (selectedPaths.value.has(item.fullPath)) {
+    // 拖的是选中集的一员 -> 整个选中集都带上(按显示顺序)
+    const list = displayItems.value.filter(x => selectedPaths.value.has(x.fullPath))
+    return list.map(x => x.fullPath)
+  }
+  // 拖的行不在选中集里:原生行为是把选中变成它自己
+  selectItem(item, { button: 0, ctrlKey: false, metaKey: false, shiftKey: false })
+  return [item.fullPath]
+}
+
+const onRowDragStart = (e, item) => {
+  if (!item || item.isDirectory && isDrivePath(item.fullPath) || isComputer(item.fullPath)) {
+    e.preventDefault()
+    return
+  }
+  const paths = collectDragPaths(item)
+  if (!paths.length || paths.some(isVirtualDragPath)) { e.preventDefault(); return }
+  // 记下拖出集合,dragend 时组内行用它判断自己要不要跟着半透明
+  dragStartPaths.value = paths.join('\n')
+  e.dataTransfer.effectAllowed = 'copyMove'
+  e.dataTransfer.setData('text/plain', paths.join('\n'))
+  // 关键:同步调用 OS 拖拽(preload 里转 webUtils.startDrag)
+  window.api.startFileDrag(paths)
+}
+
+const onRowDragEnd = () => {
+  dragStartPaths.value = ''
+}
+
+// 拖进来防护:Electron 默认会把"拖进窗口的文件"当导航目标,
+// 不拦的话从别的窗口拖文件进来会整页跳到那个文件。统一吃掉
+const onWindowDragOver = (e) => { e.preventDefault() }
+const onWindowDrop = (e) => { e.preventDefault() }
+
 // 按下成员/散项手柄:开始拖
 const onHandleDragStart = (e, item) => {
   e.preventDefault()
@@ -1252,6 +1298,9 @@ onMounted(() => {
   // 排列模式的拖拽也挂 window:拖出列表区域(甚至拖出窗口)时仍然要跟手
   window.addEventListener('mousemove', onArrangeMove, true)
   window.addEventListener('mouseup', onArrangeUp, true)
+  // 拖入防护:挡掉"拖文件进窗口导致整页跳转"
+  window.addEventListener('dragover', onWindowDragOver)
+  window.addEventListener('drop', onWindowDrop)
   // 相对时间每 30 秒刷新一次(只影响显示,不做 IO)
   clockTimer = setInterval(() => { nowTick.value = Date.now() }, 30000)
 })
@@ -1260,6 +1309,8 @@ onUnmounted(() => {
   window.removeEventListener('mouseup', onWindowMouseUp, true)
   window.removeEventListener('mousemove', onArrangeMove, true)
   window.removeEventListener('mouseup', onArrangeUp, true)
+  window.removeEventListener('dragover', onWindowDragOver)
+  window.removeEventListener('drop', onWindowDrop)
   if (clockTimer) { clearInterval(clockTimer); clockTimer = null }
 })
 
@@ -2751,6 +2802,9 @@ const revealPath = async path => {
                     class="row"
                     :data-path="item.fullPath"
                     :class="{ selected: selectedPaths.has(item.fullPath) }"
+                    draggable="true"
+                    @dragstart="onRowDragStart($event, item)"
+                    @dragend="onRowDragEnd"
                     @click="selectItem(item, $event)"
                     @dblclick="openItem(item)"
                     @contextmenu="onItemContextMenu($event, item)"
@@ -2816,6 +2870,9 @@ const revealPath = async path => {
                   dragging: dragPayload?.type === 'item' && dragPayload.name === block.item.name
                 }"
                 :ref="bindBlock(bi)"
+                draggable="true"
+                @dragstart="onRowDragStart($event, block.item)"
+                @dragend="onRowDragEnd"
                 @click="selectItem(block.item, $event)"
                 @dblclick="openItem(block.item)"
                 @contextmenu="onItemContextMenu($event, block.item)"

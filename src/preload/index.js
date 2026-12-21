@@ -2,7 +2,22 @@
 // IPC = Inter-Process Communication 进程间通信
 // ipcMain 在主进程，ipcRenderer 在 preload
 // Bridge用于跨进程边界挂东西 ,ipcRenderer 是渲染进程的'对讲机'
-import {contextBridge,ipcRenderer} from 'electron'
+import {contextBridge,ipcRenderer,webUtils} from 'electron'
+
+// ===== 拖出窗口 =====
+// webUtils.startDrag 必须在 dragstart 事件的调用栈里"同步"执行,
+// 所以图标路径只能用 sendSync 预取一次并缓存(首次约几毫秒,之后零开销)
+let dragIconPath = null
+const startFileDrag = (files) => {
+  try {
+    if (!files || !files.length) return
+    if (dragIconPath === null) dragIconPath = ipcRenderer.sendSync('get-drag-icon-sync') || ''
+    if (!dragIconPath) return
+    webUtils.startDrag({ files, icon: dragIconPath })
+  } catch (err) {
+    console.warn('startDrag failed:', err)
+  }
+}
 
 // 暴露到渲染进程的window对象(最大对象)上
 contextBridge.exposeInMainWorld('api',{
@@ -55,6 +70,8 @@ contextBridge.exposeInMainWorld('api',{
     // 原生资源管理器:打开文件夹 / 定位并选中文件
     openInExplorer: (targetPath) => ipcRenderer.invoke('open-in-explorer', targetPath),
     revealInExplorer: (targetPath) => ipcRenderer.invoke('reveal-in-explorer', targetPath),
+    // 把一组本机文件路径作为"系统拖拽"开始(交给 OS,拖到哪由用户定)
+    startFileDrag: startFileDrag,
     // 系统剪贴板读写(地址栏右键菜单用)。
     // 沙箱化 preload 里没有 clipboard 模块,走主进程 IPC
     clipboardReadText: () => ipcRenderer.invoke('clipboard-read'),
