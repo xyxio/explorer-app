@@ -646,23 +646,21 @@ const dropIndex = ref(null)
 // 组内拖拽的落点:{ groupId, index }(index 是插到组内第几个可见成员之前)
 const memberDrop = ref(null)
 
-// ===== 拖文件:出窗口 + 落到文件夹上(像原生资源管理器那样) =====
-// 行体是 HTML5 draggable。拖动开始时还不知道用户会拖到哪里:
-//   - 拖出窗口边界 -> OS 接管,变成系统文件拖拽(webUtils.startDrag)
-//   - 停在窗口内的文件夹行上 -> 落点高亮,松手把文件转移进去
-//     (同盘=移动,跨盘=复制,和原生资源管理器一致)
-// 排序手柄用的是 mousedown 模拟,与这里互不冲突。
-// 虚拟节点(此电脑/盘符)不可拖 —— 它们不是文件系统实体
-const VIRTUAL_DRAG = new Set()
-const isVirtualDragPath = p => VIRTUAL_DRAG.has(p)
+// ===== 拖文件:窗口内落到文件夹 + 出窗口交给系统(像原生资源管理器) =====
+// 不用 HTML5 draggable —— startDrag(OS 会话)一旦启动,窗口内的
+// dragover/drop 全部失效,两者抢鼠标。改为和排序手柄同一套 mousedown
+// 模拟:按下记录起点,移动超 4px 进入拖拽;拖动中命中文件夹行就高亮,
+// 松手转移(同盘=移动,跨盘=复制);光标到达窗口边缘(24px 内)时
+// 调 beginFileDrag 启动 OS 会话 —— 鼠标还按着,合法;出界后 QQ/桌面
+// 收到真实文件引用,窗口内的模拟拖拽随 OS 接管自动停止。
+// 虚拟节点(此电脑/盘符)不可拖。
+const DRAG_EXIT_ZONE = 24
 
-// 本次拖拽带的路径(内部拖拽用;拖出成功后 dragend 里清掉)
-const dragPaths = ref([])
-// 拖动是否已离开过窗口(离开过就交给系统了,dragend 里不再做内部落点)
-const dragWentOutside = ref(false)
-// 当前悬停的文件夹落点(完整路径);null = 没有落点
+// 模拟拖拽状态:{ item, paths, startX, startY, moved }
+const simDrag = ref(null)
+// 当前悬停的文件夹落点(完整路径);'' = 没有落点
 const dropTargetPath = ref('')
-// 外部拖入(从别的程序拖文件进来):dragenter/dragover 里标记
+// 外部拖入(从别的程序拖文件进来):dragover 里标记
 const externalDragging = ref(false)
 
 // 取父目录(与 Node path.dirname 行为一致,只用于本文件内部比较)
@@ -680,7 +678,6 @@ const isVirtualDragItem = item => !item
 const collectDragPaths = (item) => {
   if (!item) return []
   if (selectedPaths.value.has(item.fullPath)) {
-    // 拖的是选中集的一员 -> 整个选中集都带上(按显示顺序)
     const list = displayItems.value.filter(x => selectedPaths.value.has(x.fullPath))
     return list.map(x => x.fullPath)
   }
@@ -689,51 +686,80 @@ const collectDragPaths = (item) => {
   return [item.fullPath]
 }
 
-const onRowDragStart = (e, item) => {
-  if (isVirtualDragItem(item)) { e.preventDefault(); return }
-  const paths = collectDragPaths(item)
-  if (!paths.length || paths.some(isVirtualDragPath)) { e.preventDefault(); return }
-  dragPaths.value = paths
-  dragWentOutside.value = false
-  dropTargetPath.value = ''
-  e.dataTransfer.effectAllowed = 'copyMove'
-  e.dataTransfer.setData('text/plain', paths.join('\n'))
-  // 注意:这里【不】调用 startFileDrag!startDrag 会立即接管鼠标,
-  // 窗口内的 dragover/drop 全部失效,"拖到文件夹行"就死了。
-  // OS 会话推迟到鼠标接近窗口边缘时再启动(见 onRowDragOver)
+// 按下文件行:记录候选(还不知道是单击、框选还是拖拽)
+// 单击/双击的选中逻辑在 click/dblclick 里,这里只记起点
+const onRowMouseDown = (e, item) => {
+  if (e.button !== 0) return
+  if (isVirtualDragItem(item)) return
+  simDrag.value = { paths: null, startX: e.clientX, startY: e.clientY, moved: false, item }
 }
 
-// 光标进入窗口边缘这一圈内,就启动 OS 拖拽(把文件交给系统)。
-// 圈的大小:太小容易误触发(在窗口内拖放文件夹时擦边就飞出去),
-// 太大则拖出窗口要"甩很远"才有拖拽影子。24px 手感接近原生
-const DRAG_EXIT_ZONE = 24
-
-// onRowDragOver 只挂在行上;拖到空白区收不到 —— 所以边缘检测挂在
-// window 的 dragover(渲染层已有 onWindowDragOver,在那里顺带判断)
-const maybeBeginOsDrag = (e) => {
-  if (!dragPaths.value.length || dragWentOutside.value) return
+// 移动中:进入拖拽状态后持续更新落点;接近窗口边缘则启动 OS 会话
+const onSimDragMove = (e) => {
+  const sd = simDrag.value
+  if (!sd) return
+  if (!sd.moved) {
+    if (Math.abs(e.clientX - sd.startX) < 4 && Math.abs(e.clientY - sd.startY) < 4) return
+    // 判定为拖拽:收集路径(整批选中集)
+    sd.paths = collectDragPaths(sd.item)
+    sd.moved = true
+  }
+  e.preventDefault()
+  // 接近窗口边缘:把拖拽升级成 OS 会话(文件交给系统,QQ/桌面可收)
   const x = e.clientX, y = e.clientY
   const w = window.innerWidth, h = window.innerHeight
   const nearEdge = x <= DRAG_EXIT_ZONE || x >= w - DRAG_EXIT_ZONE
     || y <= DRAG_EXIT_ZONE || y >= h - DRAG_EXIT_ZONE
-  if (!nearEdge) return
-  dragWentOutside.value = true
-  dropTargetPath.value = ''
-  // 启动 OS 拖拽会话:此刻鼠标仍按着,OS 从这里接管,
-  // 光标出界后其它程序(QQ/桌面/原生资源管理器)收到真实文件引用
-  window.api.beginFileDrag(dragPaths.value)
+  if (nearEdge) {
+    simDrag.value = null
+    dropTargetPath.value = ''
+    window.api.beginFileDrag(sd.paths)
+    return
+  }
+  // 窗口内:更新文件夹落点(命中文件夹行才高亮)
+  dropTargetPath.value = dropFolderAt(x, y)
 }
 
-// 文件夹行的 dragover:命中文件夹就高亮它(只对内部拖拽和外部文件拖入生效)
+// 光标处的文件夹行(不含正在拖的文件自己/自己的子孙)
+const dropFolderAt = (x, y) => {
+  const el = document.elementFromPoint(x, y)
+  if (!el) return ''
+  const row = el.closest('.file-list li[data-path], .group-items .row[data-path]')
+  const path = row?.getAttribute('data-path') || ''
+  if (!path) return ''
+  return dragPathsSelfCheck(path) ? path : ''
+}
+
+// path 必须是文件夹、不是拖拽源自己/自己的子孙
+const dragPathsSelfCheck = (path) => {
+  const sd = simDrag.value
+  if (!sd?.paths?.length) return false
+  const it = displayItems.value.find(x => x.fullPath === path)
+  if (!it?.isDirectory || isDrivePath(path) || isComputer(path)) return false
+  const src = sd.paths[0]
+  if (path === src || path.startsWith(src + '\\')) return false
+  return true
+}
+
+// 松手:窗口内落点转移;无落点 = 取消(不改文件系统)
+const onSimDragUp = async () => {
+  const sd = simDrag.value
+  simDrag.value = null
+  const target = dropTargetPath.value
+  dropTargetPath.value = ''
+  if (!sd?.moved || !sd.paths?.length || !target) return
+  await dropIntoFolder(sd.paths, target)
+}
+
+// 文件夹行的落点高亮:内部模拟拖拽由 dropTargetPath 驱动;
+// 外部拖入(没有 mousedown 起点)仍走浏览器 dragover
 const onRowDragOver = (e, item) => {
+  if (simDrag.value) return
   if (!item?.isDirectory || isDrivePath(item.fullPath) || isComputer(item.fullPath)) return
-  // 内部拖拽:目标文件夹不能是自己拖的文件(把自己拖进自己/自己拖进子孙没有意义)
-  if (dragPaths.value.length) {
-    const src = dragPaths.value[0]
-    if (item.fullPath === src || item.fullPath.startsWith(src + '\\')) return
-  }
+  const types = Array.from(e.dataTransfer?.types || [])
+  if (!types.includes('Files')) return
   e.preventDefault()
-  if (e.dataTransfer) e.dataTransfer.dropEffect = dragPaths.value.length ? 'move' : 'copy'
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
   dropTargetPath.value = item.fullPath
 }
 
@@ -741,30 +767,21 @@ const onRowDragLeave = (e, item) => {
   if (dropTargetPath.value === item?.fullPath) dropTargetPath.value = ''
 }
 
-// 行上松手:内部拖拽 -> 转移进文件夹;
-// 外部拖入(从原生资源管理器/桌面拖回来) -> 把文件转移进文件夹
-// (同盘=移动,跨盘=复制,和原生资源管理器一致)
+// 行上松手(外部拖入):File 对象 -> 真实路径 -> 转移进文件夹
+// (同盘=移动,跨盘=复制;拿不到真实路径时退回"进入该文件夹")
 const onRowDrop = async (e, item) => {
   if (!item?.isDirectory || isDrivePath(item.fullPath) || isComputer(item.fullPath)) return
   e.preventDefault()
   const target = item.fullPath
   dropTargetPath.value = ''
-  // 外部拖入:从 drop 事件的 File 列表拿真实磁盘路径,转移进文件夹
-  if (!dragPaths.value.length) {
-    externalDragging.value = false
-    const files = Array.from(e.dataTransfer?.files || [])
-    const paths = files.map(f => window.api.fileToPath(f)).filter(Boolean)
-    if (paths.length) {
-      await dropIntoFolder(paths, target)
-    } else {
-      // 拿不到真实路径(极少数拖拽源不是真实文件,比如浏览器下载项):
-      // 退回原来的行为 —— 进入该文件夹
-      await loadDir(target)
-    }
-    return
+  externalDragging.value = false
+  const files = Array.from(e.dataTransfer?.files || [])
+  const paths = files.map(f => window.api.fileToPath(f)).filter(Boolean)
+  if (paths.length) {
+    await dropIntoFolder(paths, target)
+  } else {
+    await loadDir(target)
   }
-  await dropIntoFolder(dragPaths.value, target)
-  dragPaths.value = []
 }
 
 // 内部拖拽落进文件夹:同盘=移动,跨盘=复制(原生规则)。
@@ -797,12 +814,6 @@ const dropIntoFolder = async (paths, targetDir) => {
   await refreshAfterChange()
 }
 
-const onRowDragEnd = () => {
-  dragPaths.value = []
-  dragWentOutside.value = false
-  dropTargetPath.value = ''
-}
-
 // 拖入防护 + 外部拖入识别:Electron 默认会把"拖进窗口的文件"当导航
 // 目标,不拦的话从别的窗口拖文件进来会整页跳到那个文件。
 // dragover 统一 preventDefault(允许 drop,同时挡掉导航),
@@ -813,14 +824,11 @@ const onWindowDragOver = (e) => {
     const types = Array.from(e.dataTransfer.types || [])
     if (types.includes('Files')) {
       externalDragging.value = true
-      if (!dragPaths.value.length) e.dataTransfer.dropEffect = 'copy'
+      e.dataTransfer.dropEffect = 'copy'
     }
   }
-  // 内部拖拽:接近窗口边缘就把拖拽升级成 OS 会话(文件交给系统)
-  maybeBeginOsDrag(e)
 }
-// 鼠标带着拖拽离开窗口(relatedTarget 为空 = 窗口外),落点清掉。
-// startDrag 的系统会话由 OS 接管,内部落点不再有意义
+// 鼠标带着外部拖拽离开窗口(relatedTarget 为空 = 窗口外),落点清掉
 const onWindowDragLeave = (e) => {
   if (!e.relatedTarget) {
     dropTargetPath.value = ''
@@ -1439,6 +1447,9 @@ onMounted(() => {
   // 排列模式的拖拽也挂 window:拖出列表区域(甚至拖出窗口)时仍然要跟手
   window.addEventListener('mousemove', onArrangeMove, true)
   window.addEventListener('mouseup', onArrangeUp, true)
+  // 文件拖拽模拟(窗口内拖到文件夹行/拖出窗口)
+  window.addEventListener('mousemove', onSimDragMove, true)
+  window.addEventListener('mouseup', onSimDragUp, true)
   // 拖入防护:挡掉"拖文件进窗口导致整页跳转"
   window.addEventListener('dragover', onWindowDragOver)
   window.addEventListener('drop', onWindowDrop)
@@ -1451,6 +1462,8 @@ onUnmounted(() => {
   window.removeEventListener('mouseup', onWindowMouseUp, true)
   window.removeEventListener('mousemove', onArrangeMove, true)
   window.removeEventListener('mouseup', onArrangeUp, true)
+  window.removeEventListener('mousemove', onSimDragMove, true)
+  window.removeEventListener('mouseup', onSimDragUp, true)
   window.removeEventListener('dragover', onWindowDragOver)
   window.removeEventListener('drop', onWindowDrop)
   window.removeEventListener('dragleave', onWindowDragLeave)
@@ -2945,9 +2958,7 @@ const revealPath = async path => {
                     class="row"
                     :data-path="item.fullPath"
                     :class="{ selected: selectedPaths.has(item.fullPath), 'drop-target': dropTargetPath === item.fullPath }"
-                    draggable="true"
-                    @dragstart="onRowDragStart($event, item)"
-                    @dragend="onRowDragEnd"
+                    @mousedown="onRowMouseDown($event, item)"
                     @dragover="onRowDragOver($event, item)"
                     @dragleave="onRowDragLeave($event, item)"
                     @drop="onRowDrop($event, item)"
@@ -3017,9 +3028,7 @@ const revealPath = async path => {
                   'drop-target': dropTargetPath === block.item.fullPath
                 }"
                 :ref="bindBlock(bi)"
-                draggable="true"
-                @dragstart="onRowDragStart($event, block.item)"
-                @dragend="onRowDragEnd"
+                @mousedown="onRowMouseDown($event, block.item)"
                 @dragover="onRowDragOver($event, block.item)"
                 @dragleave="onRowDragLeave($event, block.item)"
                 @drop="onRowDrop($event, block.item)"

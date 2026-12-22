@@ -5,21 +5,22 @@
 import {contextBridge,ipcRenderer,webUtils} from 'electron'
 
 // ===== 拖出窗口 =====
-// webUtils.startDrag 会立即把鼠标挂上"OS 拖拽会话" —— 一旦调用,
-// 窗口内就收不到后续的 HTML5 dragover/drop 了。所以不能在 dragstart 里
-// 无条件调用:那会让"拖到窗口内的文件夹行"永远失效。
-// 正确时序:dragstart 只记录;当鼠标拖到窗口边缘(即将出界)时
-// 由渲染层通过 beginFileDrag 调用 startDrag —— 此时鼠标仍按着,
-// OS 会话从这里接管,出界后其它程序就能收到文件。
-// 图标路径仍用 sendSync 同步预取一次并缓存(beginFileDrag 是
-// mousemove 处理器里的同步调用,不能 await)
-let dragIconPath = null
+// webUtils.startDrag 把鼠标挂上"OS 拖拽会话",其它程序(QQ/桌面/原生
+// 资源管理器)从此收到真实文件引用(CF_HDROP)。
+// 时序约定:渲染层用 mousedown/mousemove 自研模拟窗口内拖放(文件夹落点
+// 高亮、松手转移);只有当光标到达窗口边缘、即将拖出时才调用这里 ——
+// 调用时鼠标必须仍处于按下状态(官方要求 "must be called in a mousedown
+// handler context"),调用后 OS 接管,窗口内的模拟拖拽立即停止。
+// 图标用 sendSync 同步预取一次并缓存(调用点在 mousemove 处理器里,
+// 不能 await)
 const beginFileDrag = (files) => {
   try {
     if (!files || !files.length) return
-    if (dragIconPath === null) dragIconPath = ipcRenderer.sendSync('get-drag-icon-sync') || ''
-    if (!dragIconPath) return
-    webUtils.startDrag({ files, icon: dragIconPath })
+    // 每次都向主进程要路径:主进程有自己的缓存,文件被删会自动重建 ——
+    // 渲染层如果缓存路径,文件一旦消失 startDrag 就静默失败(实测踩过)
+    const iconPath = ipcRenderer.sendSync('get-drag-icon-sync') || ''
+    if (!iconPath) return
+    webUtils.startDrag({ files, icon: iconPath })
   } catch (err) {
     console.warn('startDrag failed:', err)
   }
