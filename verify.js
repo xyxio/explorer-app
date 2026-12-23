@@ -983,15 +983,15 @@ const findFreeName = async (dir, name, existing) => {
     // 拖文件出窗口
     check('preload 用 webUtils.startDrag', preloadSrc.includes('webUtils.startDrag') && preloadSrc.includes("ipcRenderer.sendSync('get-drag-icon-sync')"))
     check('主进程提供拖拽图标通道', mainSrc.includes("ipcMain.on('get-drag-icon-sync'") && mainSrc.includes('writeDragIcon'))
-    check('行体按下即记录拖拽候选', appSrc.includes('@mousedown="onRowMouseDown($event, item)"') && appSrc.includes('@mousedown="onRowMouseDown($event, block.item)"'))
-    check('窗口内拖放用 mousedown 模拟', appSrc.includes('const onSimDragMove') && appSrc.includes('const onSimDragUp'))
+    check('行体恢复 HTML5 拖拽', appSrc.includes('draggable="true"') && appSrc.includes('@dragstart="onRowDragStart($event, item)"') && appSrc.includes('@dragstart="onRowDragStart($event, block.item)"'))
+    check('窗口内拖放走浏览器事件', appSrc.includes('@dragover="onRowDragOver($event, item)"') && appSrc.includes('@drop="onRowDrop($event, block.item)"'))
     check('落点高亮仍由 dropTargetPath 驱动', appSrc.includes("'drop-target': dropTargetPath === item.fullPath") && appSrc.includes("'drop-target': dropTargetPath === block.item.fullPath"))
     check('拖出带整个选中集', appSrc.includes('collectDragPaths'))
     check('窗口级拖入防护', appSrc.includes("window.addEventListener('dragover', onWindowDragOver)") && appSrc.includes("window.addEventListener('drop', onWindowDrop)"))
     check('排序手柄仍是 mousedown 模拟', appSrc.includes('@mousedown.stop.prevent="onHandleDragStart($event, item)"'))
     // 边缘触发式 OS 拖拽(修复拖到文件夹行失效 + QQ 收到文本路径)
-    check('startDrag 仅在窗口边缘触发', appSrc.includes('window.api.beginFileDrag(sd.paths)') && appSrc.includes('DRAG_EXIT_ZONE'))
-    check('边缘检测存在', appSrc.includes('DRAG_EXIT_ZONE') && appSrc.includes('nearEdge'))
+    check('dragstart 同步启动 OS 会话', /dragPaths\.value = paths[\s\S]{0,300}beginFileDrag\(paths\)/.test(appSrc))
+    check('外部拖入离开清落点', appSrc.includes('onWindowDragLeave') && appSrc.includes('relatedTarget'))
     check('外部拖入转移文件', appSrc.includes('fileToPath') && appSrc.includes('await dropIntoFolder(paths, target)'))
     // 拖到文件夹 / 外部拖入
     check('行有落点事件', appSrc.includes('@dragover="onRowDragOver($event, item)"') && appSrc.includes('@drop="onRowDrop($event, block.item)"'))
@@ -999,7 +999,7 @@ const findFreeName = async (dir, name, existing) => {
     check('同盘移动跨盘复制', appSrc.includes("driveOf(real[0]) !== driveOf(targetDir)") && appSrc.includes("mode = 'copy'"))
     check('外部拖入进文件夹', appSrc.includes('externalDragging') && appSrc.includes('await loadDir(target)'))
     check('出界清落点', appSrc.includes('onWindowDragLeave') && appSrc.includes('relatedTarget'))
-    check('防自我嵌套', /path\.startsWith\(src \+ '\\\\'\)/.test(appSrc) || appSrc.includes('dragPathsSelfCheck') && appSrc.includes('startsWith(src'))
+    check('外部拖入高亮与转移', appSrc.includes('externalDragging.value = true') && appSrc.includes('await dropIntoFolder(paths, target)'))
     check('右键文件夹有备注入口', appSrc.includes("key: 'note-edit'") && appSrc.includes("'添加备注'") && appSrc.includes("'修改备注'"))
     // 原生资源管理器入口
 // 原生资源管理器入口
